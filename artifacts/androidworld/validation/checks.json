@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-07",
+  "device": {
+    "model": "OPPO Find X7 (PHZ110)",
+    "android": "16",
+    "root": false,
+    "markor_version": "2.10.9",
+    "markor_version_code": 146
+  },
+  "checks": {
+    "fixture_evaluator_host_assertions": 94,
+    "android_instrumentation_assertions": 48,
+    "existing_python_tests": 37,
+    "existing_frontend_suites": 4,
+    "workload_debug_build": "pass",
+    "existing_app_debug_build": "pass",
+    "android_lint": "pass"
+  },
+  "limits": [
+    "Three adapted Markor tasks, not all AndroidWorld tasks.",
+    "Deterministic tests are separate from live cloud-agent task validation.",
+    "No runtime API credential or raw phone UI trace is included in these receipts."
+  ]
+}

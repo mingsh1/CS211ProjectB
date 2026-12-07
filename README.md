@@ -1,5 +1,9 @@
 # CS 211 Project B · Mobile Agent Communication Analyzer
 
+## Standalone AndroidWorld Phone
+
+A separate phone-local agent app can run three adapted AndroidWorld Markor tasks using cloud Gemini, without a laptop at runtime. See [ANDROIDWORLD_PHONE.md](ANDROIDWORLD_PHONE.md) for setup, permission scope, validation, and differences from the official benchmark. It installs alongside the existing Project B controller and does not replace the Binder analysis backend.
+
 An Android controller and Windows-friendly Python backend for observing Binder requests involving a selected Agent on an unrooted phone. The Agent itself is a separate app. The laptop records with ADB and Perfetto, then serves results to the controller over the lab network.
 
 The primary local checkout is `C:\CS211ProjectB`. Clone this repository with `git clone https://github.com/mingsh1/CS211ProjectB.git`, then run setup commands from its root. Local experiment data, access codes, virtual environments and caches are intentionally excluded from Git. A prebuilt debug APK is available at [artifacts/apk/app-debug.apk](artifacts/apk/app-debug.apk); rebuild from source after Android code changes. See [PLAN.md](PLAN.md) for the original-course-requirement mapping and remaining acceptance gates, and [REPORT_TEMPLATE.md](REPORT_TEMPLATE.md) for the final report outline. Code and fixture tests do not replace real-phone acceptance or the required experimental dataset.
