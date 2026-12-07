@@ -18,7 +18,7 @@ LEFT JOIN slice tx ON tx.id = b.binder_txn_id
 ORDER BY b.client_ts, b.binder_txn_id
 """
 RAW = """
-SELECT s.ts, t.utid, t.tid, p.upid, p.pid, p.name, p.uid, 0 AS reply,
+SELECT s.id, s.ts, t.utid, t.tid, p.upid, p.pid, p.name, p.uid, 0 AS reply,
        s.name = 'binder transaction async' AS flags,
        EXTRACT_ARG(s.arg_set_id, 'code') AS code,
        EXTRACT_ARG(s.arg_set_id, 'destination process') AS to_pid
@@ -58,7 +58,7 @@ def transaction_code(value):
     return None
 
 
-def extract(matched, raw, target):
+def extract(matched, raw, target, include_all=False):
     raw_by_start = defaultdict(list)
     for event in raw:
         if event["reply"] == 0:
@@ -90,10 +90,10 @@ def extract(matched, raw, target):
         if key in consumed:
             continue
         for index, event in enumerate(events):
-            if event["upid"] not in target:
+            if not include_all and event["upid"] not in target:
                 continue
             yield {
-                "id": f"send:{key[0]}:{key[1]}:{index}", "ts_ns": event["ts"],
+                "id": f"slice:{event['id']}" if event.get("id") is not None else f"send:{key[0]}:{key[1]}:{index}", "ts_ns": event["ts"],
                 "sender": {"process": event["name"], **{k: event[k] for k in ("upid", "pid", "uid", "tid", "utid")}},
                 "receiver": {"pid": event["to_pid"]},
                 "type": ("async" if event["flags"] & 1 else "sync")
@@ -231,7 +231,7 @@ def analyze(trace, run):
         bounds = rows(processor, "SELECT start_ts, end_ts FROM trace_bounds")[0]
         if bounds["end_ts"] - bounds["start_ts"] > 600 * SECOND:
             raise ValueError("Expected a single experiment trace of ten minutes or less.")
-        processes = rows(processor, "SELECT upid, pid, name, cmdline, uid FROM process")
+        processes = rows(processor, "SELECT upid, pid, name, cmdline, uid, parent_upid FROM process")
         packages = defaultdict(set)
         for name, uid in run.get("packages", {}).items():
             packages[uid].add(name)
@@ -248,7 +248,7 @@ def analyze(trace, run):
             warnings.append("The trace contains no recognizable Binder events.")
         if not raw and matched:
             warnings.append("Binder request slices unavailable. Unmatched sends may be missing.")
-    requests = list(extract(matched, raw, target))
+    requests = list(extract(matched, raw, target, include_all=True))
     for request in requests:
         request["run_id"] = run.get("id")
         for side in ("sender", "receiver"):
@@ -260,6 +260,10 @@ def analyze(trace, run):
     summary["target_processes"] = [p for p in processes if p["upid"] in target]
     summary["path_evidence"] = path_evidence(requests, summary["candidate_paths"],
                                             run.get("markers", []), run.get("workload"), bounds["start_ts"])
+    from .sequence import build
+    annotations = Path(trace).parent / 'action_annotations.json'
+    reviewed = json.loads(annotations.read_text(encoding='utf-8')) if annotations.is_file() else None
+    summary['action_sequence'] = build(requests, processes, target, run, bounds['start_ts'], reviewed=reviewed)
     return selected, summary
 
 

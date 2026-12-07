@@ -13,8 +13,8 @@
 <h2>Connect</h2>
 <label>Backend access token <input id="token" type="password" autocomplete="off"></label>
 <button id="connect">Connect and refresh devices</button>
-<button id="floating-settings" type="button">Enable floating marker button</button>
-<p id="floating-status" role="status"></p>
+<button id="floating-settings" type="button" hidden disabled>Enable floating marker button</button>
+<p id="floating-status" role="status" hidden></p>
 <p id="message" role="status"></p>
 </section>
 <section>
@@ -38,7 +38,7 @@
 <p id="simpleperf-capabilities" role="status"></p>
 <label>Stable phone label <input id="device_label" maxlength="200" placeholder="My Pixel (same label after ADB reconnects)"></label>
 <label>Experiment conditions <input id="conditions" maxlength="200" placeholder="Same prompt, voice mode, app version and network"></label>
-<p>Use identical labels and repetition numbers to pair baseline and traced trials. Alternate their order. Both use the controller and task markers.</p>
+<p>Use identical labels and repetition numbers to pair baseline and traced trials. Alternate their order.</p>
 <label>Workload <select id="workload">
 <option value="W0">W0 · Foreground idle</option>
 <option value="W1">W1 · Open Wikipedia in an external browser</option>
@@ -56,17 +56,17 @@
 <label>Run history <select id="history"><option value="">Select a run</option></select></label>
 <p id="status" role="status"></p>
 <p id="simpleperf-status" role="status"></p>
-<form id="marker-form">
-<label>Task marker <input id="marker" list="marker-list" maxlength="80" required></label>
+<form id="marker-form" hidden>
+<label>Task marker <input id="marker" list="marker-list" maxlength="80" required disabled></label>
 <datalist id="marker-list">
 <option value="idle_start"><option value="idle_end"><option value="unexpected_activity">
 <option value="prompt_submitted"><option value="confirmation"><option value="browser_launched">
 <option value="voice_start"><option value="voice_end"><option value="response_complete">
 </datalist>
 <button id="add-marker" disabled>Add marker</button>
-<button id="stop" type="button" disabled>Stop recording</button>
 </form>
-<ul id="markers"></ul>
+<button id="stop" type="button" disabled>Stop recording</button>
+<ul id="markers" hidden></ul>
 <form id="ground" hidden>
 <label>Outcome <select id="outcome"><option value="">Select outcome</option><option>success</option>
 <option>failure</option><option>timeout</option><option>unexpected_activity</option></select></label>
@@ -81,17 +81,52 @@
 <p id="quality" role="status"></p>
 <h3>Available files</h3><div id="exports"></div>
 </section>
-<section id="results" hidden>
-<h2>Results</h2>
-<p id="metrics"></p><ul id="warnings"></ul>
-<h3>Timeline · requests per second</h3>
-<p>Orange marks the task events. Each bar represents one second.</p>
-<div id="timeline" class="graphic"></div>
-<h3>Directed process graph</h3><p>Showing the 12 strongest directed edges. The full graph is in the edge export.</p>
-<div id="graph" class="graphic"></div>
-<h3>Top peers</h3><ul id="peers"></ul>
-<h3>Identifiable interfaces</h3><ul id="interfaces"></ul>
-<h3>Candidate mediated paths</h3><ul id="paths"></ul>
+<section id="results" lang="en" aria-labelledby="visualization-title">
+<div class="visualization-header">
+  <div><h2 id="visualization-title">Visualization</h2><p id="visualization-context">Core request timeline</p></div>
+  <label class="visualization-picker" for="visualization-agent">Agent
+    <select id="visualization-agent" aria-controls="visualization-content"><option value="">None</option><option value="gpt">GPT</option><option value="gemini">Gemini</option></select>
+  </label>
+</div>
+<p id="visualization-empty" class="visualization-empty" role="status">Select GPT or Gemini to view the timeline</p>
+<button id="visualization-retry" type="button" hidden>Retry</button>
+<div id="visualization-content" hidden>
+  <div class="visualization-metrics">
+    <div><p>Core requests</p><strong id="visualization-core">—</strong></div>
+    <div><p>Run peers</p><strong id="visualization-peers">—</strong></div>
+    <div><p>Run p95 latency</p><strong id="visualization-latency">—</strong><span class="visualization-unit"> ms</span></div>
+  </div>
+  <div class="sequence-heading">
+    <div><h3>Core timeline</h3><p id="sequence-status" role="status"></p></div>
+    <details id="sequence-display"><summary>Display options</summary></details>
+  </div>
+  <div id="sequence-options" class="sequence-controls" hidden>
+    <label>Request scope<select id="sequence-role"><option value="core">Core requests</option><option value="action">Core and related requests</option><option value="related">Related requests</option><option value="context">Background context sample</option><option value="all">All retained requests</option></select></label>
+    <label>Search process, method or request ID<input id="sequence-search" type="search" placeholder="Process name, method or request ID"></label>
+    <label>Process names<select id="sequence-names"><option value="short">Short names</option><option value="full">Full process names</option></select></label>
+    <label class="inline-check"><input id="sequence-replies" type="checkbox">Show synchronous returns</label>
+    <button id="visualization-reload" type="button">Refresh results</button>
+  </div>
+  <div id="sequence" class="sequence-graphic" role="group" aria-label="Core interprocess request timeline"></div>
+  <div id="sequence-pages" class="sequence-pages" hidden><button id="sequence-prev" type="button">Previous</button><span id="sequence-page"></span><button id="sequence-next" type="button">Next</button></div>
+  <p class="sequence-caption">Time-ordered; spacing does not represent duration. Click a request for details.</p>
+  <div id="sequence-detail" class="sequence-detail" hidden>
+    <div class="sequence-detail-heading"><strong id="sequence-detail-title"></strong><button id="sequence-detail-close" type="button" aria-label="Close request details">Close</button></div>
+    <p id="sequence-detail-summary" role="status"></p>
+    <details id="sequence-technical"><summary>Technical details</summary><p id="sequence-detail-technical"></p></details>
+  </div>
+  <details id="visualization-analysis" class="visualization-analysis">
+    <summary>More analysis</summary>
+    <p id="metrics"></p><ul id="warnings"></ul>
+    <details><summary>Request types and counts</summary><div id="sequence-inventory" class="graphic"></div></details>
+    <details id="timeline-analysis"><summary>Request frequency</summary><p>Each bar represents one second of requests. Orange lines mark task events.</p><div id="timeline" class="graphic"></div></details>
+    <details id="graph-analysis"><summary>Process graph</summary><p>Showing the 12 strongest directed connections.</p><div id="graph" class="graphic"></div></details>
+    <div class="visualization-analysis-grid"><div><h3>Top peers</h3><ul id="peers"></ul></div><div><h3>Identifiable interfaces</h3><ul id="interfaces"></ul></div></div>
+    <details><summary>Candidate mediated paths</summary><ul id="paths"></ul></details>
+    <p id="sequence-limits"></p>
+  </details>
+  <p id="visualization-source" class="visualization-source"></p>
+</div>
 </section>
 <section>
 <h2>Experiment evaluation</h2>

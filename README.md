@@ -12,6 +12,10 @@ After this update, restart this repository's backend and install `artifacts/apk/
 
 ## Code outline
 
+Manual task-marker controls are temporarily disabled by `TASK_MARKERS_ENABLED = false` near the top of `backend/web/app.js`. The page hides the floating-control entry, marker form and marker list, blocks marker submissions, and tells the Android bridge to dismiss its floating/notification marker controls. The bridge's `recording()` method manages these controls; the backend recorder is started and stopped through separate API calls, so trace capture, Perfetto analysis and exports remain available.
+
+To restore the manual controls, set this one flag to `true` and reload the backend page in the browser or APK. No APK rebuild is required. The floating service, notification actions, marker API and historical marker data are retained. Runs without markers use the trace start as their sequence time origin; marker-based task timing and formal ground-truth validation may be unavailable. The marker requirements for formal comparisons are unchanged.
+
 | Source | Responsibility |
 | --- | --- |
 | `backend/collector.py` and `backend/trace.pbtx` | Select an ADB device, look up installed packages and UIDs, start and stop Perfetto, collect Binder and process data, and retrieve the trace. |

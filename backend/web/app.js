@@ -1,15 +1,35 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const native = window.ProjectB;
+// Set to true to restore manual markers and the floating/notification controls.
+// Trace recording and analysis run independently of these controls.
+const TASK_MARKERS_ENABLED = false;
 function floatingStatus() {
+  $("floating-settings").hidden = !TASK_MARKERS_ENABLED;
+  $("floating-status").hidden = !TASK_MARKERS_ENABLED;
+  if (!TASK_MARKERS_ENABLED) {
+    $("floating-settings").disabled = true;
+    $("floating-status").textContent = "";
+    return;
+  }
   const supported = native && typeof native.floatingMarkersEnabled === "function";
   $("floating-settings").disabled = !supported;
   $("floating-status").textContent = !supported ? "Floating controls require Project B APK 1.3 or newer."
     : native.floatingMarkersEnabled() ? "Floating controls enabled. A draggable dot appears on the right during recording; tap to expand the three task markers."
     : "Allow Display over other apps for Project B, then return here. Until enabled, use notification markers.";
 }
-$("floating-settings").onclick = () => { if (native) native.floatingMarkerSettings(); };
+$("floating-settings").onclick = () => {
+  if (TASK_MARKERS_ENABLED && native) native.floatingMarkerSettings();
+};
 floatingStatus();
+$("marker-form").hidden = !TASK_MARKERS_ENABLED;
+$("markers").hidden = !TASK_MARKERS_ENABLED;
+$("marker").disabled = !TASK_MARKERS_ENABLED;
+// The legacy bridge's recording() controls notifications/overlays only; it does
+// not stop the backend recorder. Dismiss any controls left by an older page.
+if (!TASK_MARKERS_ENABLED && native && typeof native.recording === "function") {
+  native.recording("", "", "", 0);
+}
 const state = {
   get: (key) => native ? native.loadState(key) : sessionStorage.getItem(key),
   set: (key, value) => native ? native.saveState(key, value) : sessionStorage.setItem(key, value)
@@ -111,8 +131,10 @@ function list(id, values, empty) {
 }
 const descriptions = {
   W0: "Open the Agent, wait for it to stabilize, then leave it untouched for 30 seconds.",
-  W1: "Submit: Open https://www.wikipedia.org in my phone’s browser. Record confirmations and the outcome.",
-  W2: "Use voice input to speak the W1 prompt. Mark voice start/end and response completion."
+  W1: TASK_MARKERS_ENABLED ? "Submit: Open https://www.wikipedia.org in my phone’s browser. Record confirmations and the outcome."
+    : "Submit: Open https://www.wikipedia.org in my phone’s browser. Record the outcome.",
+  W2: TASK_MARKERS_ENABLED ? "Use voice input to speak the W1 prompt. Mark voice start/end and response completion."
+    : "Use voice input to speak the W1 prompt. Record the actual response and outcome."
 };
 function workloadChanged() {
   $("seconds").value = $("workload").value === "W0" ? 40 : 90;
@@ -202,7 +224,6 @@ function choose(id) {
   active = id;
   state.set("run", id);
   renderedRun = "";
-  $("results").hidden = true;
   $("exports").replaceChildren();
   $("quality").textContent = "";
 }
@@ -222,6 +243,7 @@ $("history").onchange = action(async () => {
   await refresh(true);
 });
 $("marker-form").onsubmit = action(async () => {
+  if (!TASK_MARKERS_ENABLED) return;
   const body = {label: $("marker").value};
   if (native) body.boottime_ns = native.boottimeNs();
   await api("runs/" + active + "/markers", body);
@@ -248,8 +270,9 @@ async function refresh(force = false) {
   polling = true;
   try {
     const runs = await api("runs");
+    visualizationRuns = runs;
     const busy = runs.find((run) => !terminal.has(run.status));
-    if (native) native.recording(busy?.status === "recording" ? busy.id : "",
+    if (native) native.recording(TASK_MARKERS_ENABLED && busy?.status === "recording" ? busy.id : "",
                                  busy?.workload || "", $("token").value.trim(),
                                  busy?.duration_seconds || 0);
     if (!active && busy) choose(busy.id);
@@ -262,7 +285,7 @@ async function refresh(force = false) {
     const run = runs.find((r) => r.id === active);
     $("start").disabled = Boolean(busy);
     $("stop").disabled = !["preparing", "recording"].includes(run?.status);
-    $("add-marker").disabled = run?.status !== "recording";
+    $("add-marker").disabled = !TASK_MARKERS_ENABLED || run?.status !== "recording";
     $("ground").hidden = !run;
     $("status").textContent = run ? (run.mode === "baseline" ? "Baseline (no Perfetto) · " : "") + run.status + (run.error ? " · " + run.failed_stage + ": " + run.error : "") : "";
     list("markers", run?.markers.map((m) => m.label) || [], "No markers recorded.");
@@ -288,14 +311,16 @@ async function refresh(force = false) {
     if (run && terminal.has(run.status) && renderedRun !== run.id) {
       const names = await api("runs/" + run.id + "/artifacts");
       const quality = await api("runs/" + run.id + "/quality");
-      const summary = names.includes("summary.json") ? await api("runs/" + run.id + "/summary.json") : null;
       if (active === run.id) {
-        if (summary) render(summary, run.id);
         renderExports(names, run.id);
         $("quality").textContent = quality.valid ? "Ground truth and available trace checks passed." : quality.issues.join(" · ");
+        if (!TASK_MARKERS_ENABLED) {
+          $("quality").textContent = "Manual task markers are disabled. Trace capture and analysis still run; task timing and marker-based validation may be unavailable. " + $("quality").textContent;
+        }
         renderedRun = run.id;
       }
     }
+    await refreshVisualization(force);
   } finally {
     polling = false;
   }
@@ -306,75 +331,339 @@ function svgNode(name, attrs, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
+// Visualization is independent of the run being recorded or edited above.
+let visualizationRuns = [];
+let visualizationKey = "";
+let visualizationGeneration = 0;
+let visualizationRun = null;
+let visualizationSummary = null;
+let visualizationPending = null;
+let actionSequence = null;
+let sequencePage = 0;
+const sequencePageSize = 12;
+const agentLabels = {gpt: "GPT", gemini: "Gemini"};
+const roleLabels = {core: "Core", related: "Related", context: "Background context", return: "Sync return"};
+const directionLabels = {outgoing: "Outgoing", incoming: "Incoming", internal: "Internal"};
+const markerLabels = {
+  idle_start: "Idle start", idle_end: "Idle end", prompt_submitted: "Prompt submitted",
+  confirmation: "Confirmation", browser_launched: "Browser launched", voice_start: "Voice start",
+  voice_end: "Voice end", response_complete: "Response complete", unexpected_activity: "Unexpected activity",
+  trace_start: "Trace start"
+};
+const markerText = value => markerLabels[value] || "Custom task marker";
+const numberText = (value, digits = 2) => Number.isFinite(value) ? value.toLocaleString("en-US", {
+  minimumFractionDigits: digits, maximumFractionDigits: digits
+}) : "Unavailable";
+const endpointKey = e => e.upid != null ? `upid:${e.upid}` : `unresolved:${e.pid ?? e.process ?? "unknown"}`;
+const endpointText = e => `${e.process || "Unresolved process"} · PID ${e.pid ?? "unknown"} / TID ${e.tid ?? "unknown"} / UPID ${e.upid ?? "unknown"}`;
+const sequenceMethod = r => r.method || (r.code != null ? "code 0x" + Number(r.code).toString(16) : "Unknown method");
+function shortProcess(name) {
+  if (!name) return "Unresolved process";
+  if (name === "system_server") return "Android";
+  if (name === "cmd" || name === "/system/bin/cmd") return "cmd";
+  if (name === "com.openai.chatgpt") return "GPT";
+  if (name.startsWith("com.openai.chatgpt:")) return "GPT subprocess";
+  if (name.startsWith("com.google.android.googlequicksearchbox")) {
+    return name.endsWith(":search") ? "Gemini Search" : name.endsWith(":interactor") ? "Gemini Interactor" : "Gemini";
+  }
+  if (name.startsWith("com.google.android.apps.bard")) return "Gemini";
+  if (name === visualizationRun?.browser_package || name === "com.heytap.browser") return "Browser";
+  if (name === "/system/bin/audioserver" || name === "audioserver") return "Audio service";
+  return name.split("/").pop();
+}
+function agentForRun(run) {
+  const name = run.target_package || "";
+  if (name === "com.openai.chatgpt") return "gpt";
+  if (["com.google.android.googlequicksearchbox", "com.google.android.apps.bard"].includes(name)) return "gemini";
+  return "";
+}
+function clearVisualization(message) {
+  visualizationRun = null;
+  visualizationSummary = null;
+  actionSequence = null;
+  $("visualization-content").hidden = true;
+  $("visualization-empty").hidden = false;
+  $("visualization-empty").textContent = message;
+  $("visualization-retry").hidden = true;
+  $("visualization-context").textContent = "Core request timeline";
+  $("sequence").replaceChildren();
+  $("sequence-detail").hidden = true;
+  $("sequence-display").open = false;
+  $("sequence-options").hidden = true;
+  $("visualization-analysis").open = false;
+  $("timeline-analysis").open = false;
+  $("graph-analysis").open = false;
+  $("sequence-technical").open = false;
+  for (const id of ["timeline", "graph", "peers", "interfaces", "paths", "warnings", "sequence-inventory"]) $(id).replaceChildren();
+}
+function visualizationCandidates(agent) {
+  return visualizationRuns.filter(run => agentForRun(run) === agent && run.status === "complete" &&
+    (run.mode || "trace") === "trace").sort((a, b) => {
+      if (a.id === active) return -1;
+      if (b.id === active) return 1;
+      return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
+    });
+}
+async function refreshVisualization(force = false) {
+  const agent = $("visualization-agent").value;
+  const candidates = visualizationCandidates(agent);
+  const key = JSON.stringify([agent, candidates.map(run => [run.id, run.finished_at, run.browser_package])]);
+  if (!force && key === visualizationKey) return visualizationPending;
+  visualizationKey = key;
+  const generation = ++visualizationGeneration;
+  if (!agentLabels[agent]) {
+    clearVisualization("Select GPT or Gemini to view the timeline");
+    visualizationPending = null;
+    return;
+  }
+  clearVisualization("Loading the " + agentLabels[agent] + " timeline…");
+  const current = () => generation === visualizationGeneration && $("visualization-agent").value === agent;
+  visualizationPending = (async () => {
+    try {
+      for (const run of candidates) {
+        const names = await api("runs/" + run.id + "/artifacts");
+        if (!current()) return;
+        if (!names.includes("summary.json")) continue;
+        const summary = await api("runs/" + run.id + "/summary.json");
+        if (!current()) return;
+        visualizationRun = run;
+        visualizationSummary = summary;
+        render(summary, run.id);
+        renderActionSequence(summary.action_sequence || null);
+        $("visualization-empty").hidden = true;
+        $("visualization-content").hidden = false;
+        return;
+      }
+      if (current()) clearVisualization("No completed trace data for " + agentLabels[agent] + ". Complete an experiment first.");
+    } catch (_) {
+      if (current()) {
+        clearVisualization("Unable to load the timeline. Check the connection and access token, then retry.");
+        $("visualization-retry").hidden = false;
+        // Allow the next poll or explicit selection to retry a transient failure.
+        visualizationKey = "";
+      }
+    }
+  })();
+  return visualizationPending;
+}
+$("visualization-agent").value = "";
+$("visualization-agent").onchange = () => refreshVisualization(true);
+$("visualization-reload").onclick = () => refreshVisualization(true);
+$("visualization-retry").onclick = () => refreshVisualization(true);
+$("sequence-display").addEventListener("toggle", () => {
+  $("sequence-options").hidden = !$("sequence-display").open;
+});
+$("sequence-detail-close").onclick = () => { $("sequence-detail").hidden = true; };
+function selectionReasonText(value) {
+  const labels = {
+    "reviewed action evidence": "Reviewed action evidence",
+    "reviewed structural context": "Reviewed structural context",
+    "observed launch-command process; action candidate": "Observed launch-command process; action candidate",
+    "Agent activity-launch request; action candidate": "Agent activity-launch request; action candidate",
+    "Agent audio lifecycle; action candidate (includes padding)": "Agent audio lifecycle candidate, including task-window padding",
+    "nearby lifecycle candidate; cross-thread causality unverified": "Nearby lifecycle candidate; cross-thread causality unverified",
+    "Agent background context; not attributed to action": "Agent background context; not attributed to the action"
+  };
+  if (labels[value]) return labels[value];
+  if (value?.startsWith("nested on serving thread of ")) return "Nested on the serving thread of " + value.slice(28);
+  return "Check against the original trace";
+}
+function evidenceText(value) {
+  return {perfetto_matched_transaction: "Matched Perfetto transaction", perfetto_transaction: "Perfetto transaction",
+    binder_send_only: "Binder send event only"}[value] || "No identifiable evidence";
+}
+function warningText(value) {
+  const warnings = {
+    "No Binder requests attributed to the target. Check the app, trace and UID.": "No Binder requests attributed to the target. Check the app, trace and UID.",
+    "The trace contains no recognizable Binder events.": "The trace contains no recognizable Binder events.",
+    "Binder request slices unavailable. Unmatched sends may be missing.": "Binder request slices unavailable. Unmatched sends may be missing."
+  };
+  if (warnings[value]) return warnings[value];
+  if (value.startsWith("Task marker outside trace: ")) return "Task marker outside trace: " + markerText(value.slice(27));
+  if (/^[\w.]+: \d+$/.test(value)) return "Trace diagnostic count: " + value;
+  return "Trace quality warning; inspect the exported raw data.";
+}
+function renderActionSequence(model) {
+  actionSequence = model;
+  sequencePage = 0;
+  $("sequence-role").value = "core";
+  $("sequence-search").value = "";
+  $("sequence-replies").checked = false;
+  $("sequence-names").value = "short";
+  $("sequence-detail").hidden = true;
+  $("sequence-technical").open = false;
+  $("visualization-core").textContent = numberText(model?.counts?.core, 0);
+  if (!model) {
+    $("sequence-status").textContent = "No request sequence data for this run";
+    $("sequence").replaceChildren("Reanalyze the original trace to generate the timeline.");
+    $("sequence-inventory").replaceChildren();
+    $("sequence-pages").hidden = true;
+    $("sequence-limits").textContent = "Only summary statistics are available; request sequence data has not been generated.";
+    return;
+  }
+  const c = model.counts;
+  $("sequence-status").textContent = `${c.core} ${model.core_status === "reviewed" ? "reviewed core request" : "core candidate"}${c.core === 1 ? "" : "s"}${model.core_status === "reviewed" ? "" : " · not reviewed"}`;
+  $("sequence-limits").textContent = `Time origin: ${markerText(model.time_origin)}. Related requests: ${c.related}; background context retained: ${c.context_shown}/${c.context}. ` +
+    "Synchronous returns are not additional requests. Candidate labels and chronological adjacency do not prove task causality. Cloud transport internals, Binder payloads and HTTP requests are not captured.";
+  drawSequence();
+}
+function sequenceDetail(r) {
+  const offset = value => value == null ? "Not observed" : "+" + numberText((value - actionSequence.time_origin_ns) / 1e9, 6) + " s";
+  const latency = r.latency_ns != null ? numberText(r.latency_ns / 1e6, 3) + " ms" : "No sync latency";
+  $("sequence-detail").hidden = false;
+  $("sequence-technical").open = false;
+  $("sequence-detail-title").textContent = sequenceMethod(r);
+  $("sequence-detail-summary").textContent = `${shortProcess(r.sender.process)} → ${shortProcess(r.receiver.process)} · ${r.type === "sync" ? "Synchronous" : "Asynchronous"} · ${latency}`;
+  $("sequence-detail-technical").textContent = `${roleLabels[r.role] || "Other request"} · ${r.id}\n${endpointText(r.sender)}\n→ ${endpointText(r.receiver)}\n` +
+    `Interface: ${r.interface || "Unresolved interface"} · ${sequenceMethod(r)}\nSent: ${offset(r.ts_ns)}\nReceived: ${offset(r.server_ts_ns)}\n` +
+    `Client sync wall time: ${latency}\nSelection basis: ${selectionReasonText(r.selection_reason)}\nEvidence: ${evidenceText(r.evidence)}; Reply observed: ${r.reply_observed ? "yes" : "no"}`;
+}
+function sequenceRows() {
+  if (!actionSequence) return [];
+  const role = $("sequence-role").value;
+  const query = $("sequence-search").value.trim().toLowerCase();
+  return actionSequence.requests.filter(r => (role === "all" || (role === "action" ? r.role !== "context" : r.role === role)) &&
+    [r.id, r.interface, sequenceMethod(r), endpointText(r.sender), endpointText(r.receiver), shortProcess(r.sender.process), shortProcess(r.receiver.process)]
+      .join(" ").toLowerCase().includes(query)).sort((a, b) => a.ts_ns - b.ts_ns);
+}
+function drawSequence() {
+  if (!actionSequence) return;
+  $("sequence-detail").hidden = true;
+  const rows = sequenceRows();
+  const pages = Math.max(1, Math.ceil(rows.length / sequencePageSize));
+  sequencePage = Math.max(0, Math.min(sequencePage, pages - 1));
+  const shown = rows.slice(sequencePage * sequencePageSize, (sequencePage + 1) * sequencePageSize);
+  $("sequence-page").textContent = `${rows.length} ${rows.length === 1 ? "request" : "requests"} · Page ${sequencePage + 1}/${pages}`;
+  $("sequence-pages").hidden = pages === 1;
+  $("sequence-prev").disabled = sequencePage === 0;
+  $("sequence-next").disabled = sequencePage + 1 >= pages;
+  renderSequenceInventory(rows);
+  if (!shown.length) {
+    $("sequence").replaceChildren($("sequence-role").value === "core" && !$("sequence-search").value.trim()
+      ? "No core requests identified. Use Display options to inspect related requests or background context."
+      : "No matching requests. Change the scope or clear the search.");
+    return;
+  }
+  const laneMap = new Map();
+  for (const r of shown) for (const endpoint of [r.sender, r.receiver]) if (!laneMap.has(endpointKey(endpoint))) laneMap.set(endpointKey(endpoint), endpoint);
+  const lanes = [...laneMap.values()];
+  const laneIndex = endpoint => lanes.findIndex(lane => endpointKey(lane) === endpointKey(endpoint));
+  const diagram = document.createElement("div"); diagram.className = "sequence-diagram";
+  diagram.style.setProperty("--lane-count", String(lanes.length));
+  // Extra lanes can pan horizontally, while common 2–4 lane sequences fit the screen.
+  if (lanes.length > 4) diagram.style.minWidth = (72 + lanes.length * 100) + "px";
+  const labels = document.createElement("div"); labels.className = "sequence-lanes";
+  for (const endpoint of lanes) {
+    const label = document.createElement("span");
+    label.textContent = $("sequence-names").value === "full" ? endpoint.process || "Unresolved process" : shortProcess(endpoint.process);
+    label.title = endpointText(endpoint); labels.append(label);
+  }
+  diagram.append(labels);
+  const body = document.createElement("div"); body.className = "sequence-rows";
+  const guides = document.createElement("div"); guides.className = "sequence-guides"; guides.setAttribute("aria-hidden", "true");
+  lanes.forEach(() => guides.append(document.createElement("span"))); body.append(guides);
+  const events = shown.map(r => ({ts: r.ts_ns, r, returning: false}));
+  if ($("sequence-replies").checked) for (const r of shown) if (r.type === "sync" && r.reply_observed && r.latency_ns > 0) events.push({ts: r.ts_ns + r.latency_ns, r, returning: true});
+  events.sort((a, b) => a.ts - b.ts);
+  for (const event of events) {
+    const r = event.r, a = laneIndex(event.returning ? r.receiver : r.sender), b = laneIndex(event.returning ? r.sender : r.receiver);
+    const button = document.createElement("button"); button.type = "button";
+    button.className = "sequence-request sequence-role-" + (event.returning ? "return" : r.role);
+    button.setAttribute("aria-pressed", "false");
+    button.setAttribute("aria-label", `${roleLabels[r.role] || "Other request"}: ${endpointText(r.sender)} → ${endpointText(r.receiver)}; ${sequenceMethod(r)}; ${event.returning ? "Sync return; " : ""}View details`);
+    const time = document.createElement("span"); time.className = "sequence-time";
+    time.textContent = numberText((event.ts - actionSequence.time_origin_ns) / 1e9, 3) + " s";
+    const track = document.createElement("span"); track.className = "sequence-track";
+    const method = document.createElement("span"); method.className = "sequence-method";
+    method.textContent = event.returning ? "Sync return · " + numberText(r.latency_ns / 1e6, 2) + " ms" : sequenceMethod(r);
+    const arrow = document.createElement("span"); arrow.className = "sequence-arrow" + (a > b ? " sequence-arrow-left" : "") + (a === b ? " sequence-arrow-self" : "");
+    arrow.style.setProperty("--arrow-start", ((Math.min(a, b) + 0.5) / lanes.length * 100) + "%");
+    arrow.style.setProperty("--arrow-span", (Math.abs(a - b) / lanes.length * 100) + "%");
+    track.append(method, arrow); button.append(time, track);
+    button.onclick = () => {
+      for (const peer of body.children) if (peer.tagName === "BUTTON") peer.setAttribute("aria-pressed", String(peer === button));
+      sequenceDetail(r);
+    };
+    body.append(button);
+  }
+  diagram.append(body); $("sequence").replaceChildren(diagram);
+}
+function renderSequenceInventory(rows) {
+  const table = document.createElement("table"), head = document.createElement("tr");
+  for (const text of ["Role", "Interface / method", "Count across all filtered pages"]) { const th = document.createElement("th"); th.textContent = text; head.append(th); }
+  table.append(head);
+  const counts = new Map();
+  for (const r of rows) { const key = [roleLabels[r.role] || "Other request", r.interface || "Unresolved interface", sequenceMethod(r)].join(" · "); counts.set(key, (counts.get(key) || 0) + 1); }
+  for (const [key, count] of [...counts].sort((a, b) => b[1] - a[1])) {
+    const tr = document.createElement("tr"), split = key.indexOf(" · ");
+    for (const text of [key.slice(0, split), key.slice(split + 3), numberText(count, 0)]) { const td = document.createElement("td"); td.textContent = text; tr.append(td); }
+    table.append(tr);
+  }
+  $("sequence-inventory").replaceChildren(table);
+}
+for (const id of ["sequence-role", "sequence-search", "sequence-replies", "sequence-names"]) {
+  $(id).addEventListener(id === "sequence-search" ? "input" : "change", () => { sequencePage = 0; drawSequence(); });
+}
+$("sequence-prev").onclick = () => { sequencePage--; drawSequence(); };
+$("sequence-next").onclick = () => { sequencePage++; drawSequence(); };
 function timeline(summary) {
-  const bins = summary.timeline;
-  const chart = svgNode("svg", {width: Math.max(330, bins.length * 7 + 30), height: 160,
-                                role: "img", "aria-label": "Binder requests per second"});
-  const sum = (b) => b.incoming + b.outgoing + b.internal;
+  const bins = summary.timeline || [];
+  if (!bins.length) { $("timeline").replaceChildren("No request frequency data."); return; }
+  const width = Math.max(330, bins.length * 7 + 40);
+  const chart = svgNode("svg", {width, height: 170, role: "img", "aria-label": "Binder requests per second"});
+  const sum = b => b.incoming + b.outgoing + b.internal;
   const peak = Math.max(1, ...bins.map(sum));
-  chart.append(svgNode("text", {x: 0, y: 14}, "Peak " + peak));
-  for (const b of bins) {
-    const height = 105 * sum(b) / peak;
-    const bar = svgNode("rect", {x: 16 + 7 * b.second, y: 130 - height, width: 6, height, fill: "#126078"});
-    bar.append(svgNode("title", {}, b.second + "s: " + sum(b)));
-    chart.append(bar);
+  chart.append(svgNode("text", {x: 0, y: 14, "font-size": 12}, "Peak " + peak + " requests/s"));
+  for (const bin of bins) {
+    const height = 105 * sum(bin) / peak;
+    const bar = svgNode("rect", {x: 16 + 7 * bin.second, y: 130 - height, width: 6, height, fill: "#126078"});
+    bar.append(svgNode("title", {}, "At " + bin.second + " s: " + sum(bin) + " requests")); chart.append(bar);
   }
-  for (const m of summary.markers.filter((marker) => marker.inside_trace)) {
-    const x = 16 + 7 * m.offset_seconds;
+  for (const marker of (summary.markers || []).filter(m => m.inside_trace)) {
+    const x = 16 + 7 * marker.offset_seconds;
     const line = svgNode("line", {x1: x, x2: x, y1: 24, y2: 135, stroke: "#d05b00", "stroke-width": 2});
-    line.append(svgNode("title", {}, m.label + " at " + m.offset_seconds.toFixed(2) + "s"));
-    chart.append(line);
+    line.append(svgNode("title", {}, markerText(marker.label) + " at " + numberText(marker.offset_seconds) + " s")); chart.append(line);
   }
-  chart.append(svgNode("text", {x: 16, y: 153}, "0s"));
+  chart.append(svgNode("text", {x: 16, y: 155, "font-size": 12}, "0 s"));
+  chart.append(svgNode("text", {x: width - 4, y: 155, "text-anchor": "end", "font-size": 12}, bins[bins.length - 1].second + " s"));
   $("timeline").replaceChildren(chart);
 }
 function graph(edges) {
-  const top = edges.slice(0, 12);
-  const sources = [...new Set(top.map((edge) => edge.sender))];
-  const sinks = [...new Set(top.map((edge) => edge.receiver))];
-  const chart = svgNode("svg", {width: 810, height: Math.max(60, Math.max(sources.length, sinks.length) * 33 + 35),
-                                role: "img", "aria-label": "Directed process interaction graph"});
-  const defs = svgNode("defs", {});
-  const arrow = svgNode("marker", {id: "arrow", markerWidth: 9, markerHeight: 9, refX: 8, refY: 4,
-                                    orient: "auto", markerUnits: "userSpaceOnUse"});
-  arrow.append(svgNode("path", {d: "M0,0 L8,4 L0,8 Z", fill: "#126078"}));
-  defs.append(arrow);
-  chart.append(defs);
-  const y = (i) => 48 + i * 33;
+  const top = (edges || []).slice(0, 12);
+  const sources = [...new Set(top.map(edge => edge.sender))], sinks = [...new Set(top.map(edge => edge.receiver))];
+  const chart = svgNode("svg", {width: 810, height: Math.max(60, Math.max(sources.length, sinks.length) * 33 + 35), role: "img", "aria-label": "Directed process interaction graph"});
+  const defs = svgNode("defs", {}), arrow = svgNode("marker", {id: "process-graph-arrow", markerWidth: 9, markerHeight: 9, refX: 8, refY: 4, orient: "auto", markerUnits: "userSpaceOnUse"});
+  arrow.append(svgNode("path", {d: "M0,0 L8,4 L0,8 Z", fill: "#126078"})); defs.append(arrow); chart.append(defs);
+  const y = i => 48 + i * 33;
   for (const edge of top) {
-    const line = svgNode("line", {x1: 290, x2: 510, y1: y(sources.indexOf(edge.sender)),
-                                  y2: y(sinks.indexOf(edge.receiver)), stroke: "#126078",
-                                  "stroke-width": Math.min(7, 1 + Math.log2(edge.count)), "marker-end": "url(#arrow)"});
-    line.append(svgNode("title", {}, edge.sender + " → " + edge.receiver + ": " + edge.count));
-    chart.append(line);
+    const line = svgNode("line", {x1: 290, x2: 510, y1: y(sources.indexOf(edge.sender)), y2: y(sinks.indexOf(edge.receiver)), stroke: "#126078", "stroke-width": Math.min(7, 1 + Math.log2(edge.count)), "marker-end": "url(#process-graph-arrow)"});
+    line.append(svgNode("title", {}, edge.sender + " → " + edge.receiver + ": " + edge.count + " requests")); chart.append(line);
   }
   for (const [names, x, heading] of [[sources, 4, "Sender"], [sinks, 520, "Receiver"]]) {
     chart.append(svgNode("text", {x, y: 19, "font-weight": "bold"}, heading));
-    names.forEach((name, i) => {
-      const label = svgNode("text", {x, y: y(i) + 5, "font-size": 13}, name.length > 40 ? name.slice(0, 39) + "…" : name);
-      label.append(svgNode("title", {}, name));
-      chart.append(label);
-    });
+    names.forEach((name, i) => { const label = svgNode("text", {x, y: y(i) + 5, "font-size": 13}, name.length > 40 ? name.slice(0, 39) + "…" : name); label.append(svgNode("title", {}, name)); chart.append(label); });
   }
-  $("graph").replaceChildren(top.length ? chart : "No observed edges.");
+  $("graph").replaceChildren(top.length ? chart : "No observed process connections.");
 }
-function render(s, id) {
-  $("results").hidden = false;
-  const format = (value) => value == null ? "unavailable" : value.toFixed(2);
-  $("metrics").textContent = s.transaction_count + " requests · " + s.peer_process_count + " resolved peers · " +
-    (s.direction_counts.outgoing || 0) + " outgoing (" + format(s.rates_per_second.outgoing) + "/s) · " +
-    (s.direction_counts.incoming || 0) + " incoming (" + format(s.rates_per_second.incoming) + "/s) · " +
-    s.matched_sync_calls + " matched synchronous calls · median " + format(s.sync_latency_ms.median) +
-    " ms · p95 " + format(s.sync_latency_ms.p95) + " ms";
-  list("warnings", s.warnings, "No trace quality warnings detected.");
-  list("peers", s.top_peers.map(([peer, count]) => peer + ": " + count), "No resolved peers.");
-  list("interfaces", [...s.interfaces.slice(0, 10).map((i) => i.interface + "." + i.method + " · " +
-    i.direction + " · " + i.count), s.unidentified_interface_count + " requests with unidentified interfaces."], "");
-  list("paths", s.candidate_paths.slice(0, 10).map((p) => p.processes.join(" → ") + " · " +
-    p.hops + " hops · " + p.evidence), "No candidate paths found.");
-  timeline(s);
-  graph(s.edges);
+$("timeline-analysis").addEventListener("toggle", () => { if ($("timeline-analysis").open && visualizationSummary) timeline(visualizationSummary); });
+$("graph-analysis").addEventListener("toggle", () => { if ($("graph-analysis").open && visualizationSummary) graph(visualizationSummary.edges); });
+function render(summary, id) {
+  $("visualization-peers").textContent = numberText(summary.peer_process_count, 0);
+  $("visualization-latency").textContent = numberText(summary.sync_latency_ms?.p95);
+  $("visualization-context").textContent = agentLabels[$("visualization-agent").value] + " · " + (visualizationRun?.workload || "Run results");
+  $("visualization-source").textContent = "Run " + id.slice(0, 8) + " · " +
+    (visualizationRun?.id === active ? "Currently selected run" : "Latest completed run for this agent") +
+    (visualizationRun?.created_at ? " · " + new Date(visualizationRun.created_at).toLocaleString("en-US") : "");
+  $("metrics").textContent = `${numberText(summary.transaction_count, 0)} requests · ${numberText(summary.peer_process_count, 0)} resolved peers · ` +
+    `Outgoing ${numberText(summary.direction_counts?.outgoing || 0, 0)} · incoming ${numberText(summary.direction_counts?.incoming || 0, 0)} · ` +
+    `Median sync latency ${numberText(summary.sync_latency_ms?.median)} ms · ${numberText(summary.matched_sync_calls, 0)} matched synchronous calls`;
+  list("warnings", (summary.warnings || []).map(warningText), "No trace quality warnings detected.");
+  list("peers", (summary.top_peers || []).map(([peer, count]) => peer + ": " + numberText(count, 0) + " calls"), "No resolved peers.");
+  list("interfaces", [...(summary.interfaces || []).slice(0, 5).map(i => i.interface + "." + i.method + " · " +
+    (directionLabels[i.direction] || "Unknown direction") + " · " + numberText(i.count, 0) + " calls"), numberText(summary.unidentified_interface_count, 0) + " requests with unidentified interfaces"], "No interface data.");
+  list("paths", (summary.candidate_paths || []).slice(0, 10).map(p => p.processes.join(" → ") + " · " + p.hops + " hops · nested serving-thread candidate; causality unverified"), "No candidate mediated paths.");
 }
+
 async function download(path, name) {
   if (native) {
     native.exportFile(path, $("token").value.trim());
