@@ -25,14 +25,14 @@ public final class WorkloadSpec {
         switch (task) {
             case "MarkorCreateNote":
                 goal = "In Markor, " + location + ", create a new note named " + note
-                        + " with exactly this text: " + text;
+                        + " with exactly this text, including its final period (exclude the quotation marks): \"" + text + "\"";
                 expected.putAll(initial);
                 expected.put(note, text);
                 break;
             case "MarkorEditNote":
                 initial.put(note, "Original note content.");
                 goal = "In Markor, " + location + ", edit " + note
-                        + ". Replace all its text with: " + text;
+                        + ". Replace all its text with exactly the following, including its final period (exclude the quotation marks): \"" + text + "\"";
                 expected.putAll(initial);
                 expected.put(note, text);
                 break;

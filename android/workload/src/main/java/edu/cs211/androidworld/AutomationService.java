@@ -49,6 +49,9 @@ public final class AutomationService extends AccessibilityService {
 
     public Observation observe() throws Exception {
         return main(() -> {
+            // Markor updates/reuses file rows; ColorOS can retain their previous content descriptions.
+            // Clear this service's node cache before reading a new decision snapshot.
+            if (android.os.Build.VERSION.SDK_INT >= 33) clearCache();
             AccessibilityNodeInfo active = getRootInActiveWindow();
             String activePackage = active == null ? "" : String.valueOf(active.getPackageName());
             // During ColorOS window transitions the active-root cache can lag behind window focus.

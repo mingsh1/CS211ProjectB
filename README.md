@@ -2,6 +2,8 @@
 
 ## Standalone AndroidWorld Phone
 
+[中文手机使用步骤](ANDROIDWORLD_PHONE.zh-CN.md)
+
 A separate phone-local agent app can run three adapted AndroidWorld Markor tasks using cloud Gemini, without a laptop at runtime. See [ANDROIDWORLD_PHONE.md](ANDROIDWORLD_PHONE.md) for setup, permission scope, validation, and differences from the official benchmark. It installs alongside the existing Project B controller and does not replace the Binder analysis backend.
 
 An Android controller and Windows-friendly Python backend for observing Binder requests involving a selected Agent on an unrooted phone. The Agent itself is a separate app. The laptop records with ADB and Perfetto, then serves results to the controller over the lab network.

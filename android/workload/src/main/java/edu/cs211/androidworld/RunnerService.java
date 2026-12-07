@@ -73,7 +73,7 @@ public final class RunnerService extends Service {
             journal = new RunJournal(this, id);
             WorkloadSpec spec = new WorkloadSpec(task, seed, id);
             journal.result.put("task", task).put("seed", seed).put("goal", spec.goal).put("model", model)
-                    .put("thinking_level", GeminiClient.configurableThinking(model) ? "LOW" : "provider_default")
+                    .put("thinking_level", GeminiClient.configurableThinking(model) ? GeminiClient.thinkingLevel(model) : "provider_default")
                     .put("max_steps", 40).put("max_duration_seconds", 720).put("initial_files", new JSONObject(spec.initial))
                     .put("expected_files", new JSONObject(spec.expected)).put("workspace_tree", tree)
                     .put("adaptations", new JSONArray(List.of("SAF fixtures instead of adb/root", "No system clock changes",
@@ -162,12 +162,23 @@ public final class RunnerService extends Service {
                     service.execute(action, observation, cancelled);
                     journal.event("action_executed", new JSONObject().put("step", step).put("action", action.json)
                             .put("duration_ns", SystemClock.elapsedRealtimeNanos() - executionStart));
-                    history.put(action.json);
+                    JSONObject remembered = new JSONObject().put("action", action.json);
+                    if (action.index >= 0) {
+                        JSONObject target = observation.elements.getJSONObject(action.index);
+                        remembered.put("target", new JSONObject().put("text", target.optString("text"))
+                                .put("description", target.optString("description"))
+                                .put("resource_id", target.optString("resource_id")));
+                    }
+                    for (int n = 0; n < observation.elements.length(); n++) {
+                        String title = observation.elements.getJSONObject(n).optString("text");
+                        if (!title.isBlank()) { remembered.put("screen", title); break; }
+                    }
+                    history.put(remembered);
                 } catch (IllegalStateException error) {
                     journal.event("action_not_executed", new JSONObject().put("step", step).put("reason", error.getMessage()));
                     history.put(new JSONObject().put("error", error.getMessage()));
                 }
-                while (history.length() > 10) history.remove(0);
+                while (history.length() > 20) history.remove(0);
                 journal.result.put("steps", step + 1); journal.checkpoint();
                 Thread.sleep(800);
             }

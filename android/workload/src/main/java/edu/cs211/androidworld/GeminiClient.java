@@ -17,7 +17,12 @@ public final class GeminiClient {
     private JSONObject metadata = new JSONObject();
     public JSONObject metadata() { return metadata; }
     static boolean configurableThinking(String model) {
-        return model.equals("gemini-3.8-flash") || model.equals("gemini-3.6-flash");
+        return !thinkingLevel(model).isEmpty();
+    }
+    static String thinkingLevel(String model) {
+        if (model.equals("gemini-3.5-flash-lite")) return "MEDIUM";
+        if (model.equals("gemini-3.8-flash") || model.equals("gemini-3.6-flash")) return "LOW";
+        return "";
     }
     public GeminiClient(String apiKey, AtomicBoolean cancelled) {
         this.apiKey = apiKey;
@@ -56,9 +61,22 @@ public final class GeminiClient {
                 observer.accept("awaiting_response_headers");
                 int status = connection.getResponseCode();
                 observer.accept("http_" + status);
-                if ((status == 429 || status == 503) && attempt < 2) {
-                    Thread.sleep(1500L * (attempt + 1));
-                    continue;
+                if (status == 429 || status == 503) {
+                    GeminiFailure failure = new GeminiFailure();
+                    if (status == 429) {
+                        try (InputStream error = connection.getErrorStream()) {
+                            if (error != null) failure = GeminiFailure.parse(new String(BoundedIo.read(error, 65536), StandardCharsets.UTF_8));
+                        }
+                        observer.accept(failure.category());
+                        if (failure.dailyQuota) throw new IOException("Gemini HTTP 429: daily model quota exhausted. Check AI Studio quota or select another available model.");
+                    }
+                    if (attempt < 2) {
+                        long backoff = (status == 429 ? 20000L : 2000L) * (1L << attempt);
+                        long delay = Math.max(backoff, failure.retryMillis) + new Random().nextInt(501);
+                        observer.accept("retry_wait_ms_" + delay);
+                        Thread.sleep(delay);
+                        continue;
+                    }
                 }
                 if (status != 200) {
                     // Do not expose provider error bodies, URLs or credentials in journals.
@@ -88,7 +106,7 @@ public final class GeminiClient {
     public JSONObject probe(String model) throws Exception {
         if (!model.matches("gemini-[A-Za-z0-9._-]+")) throw new IllegalArgumentException("Select a model first.");
         JSONObject config = new JSONObject().put("maxOutputTokens", 256);
-        if (configurableThinking(model)) config.put("thinkingConfig", new JSONObject().put("thinkingLevel", "LOW"));
+        if (configurableThinking(model)) config.put("thinkingConfig", new JSONObject().put("thinkingLevel", thinkingLevel(model)));
         JSONObject body = new JSONObject().put("contents", new JSONArray().put(new JSONObject().put("parts",
                 new JSONArray().put(new JSONObject().put("text", "Reply with the single word READY.")))))
                 .put("generationConfig", config);
@@ -139,7 +157,11 @@ public final class GeminiClient {
                 + " The app starts inside the named run folder. Work there; do not create another run folder."
                 + " Markor's new-file dialog has separate base name and extension fields; use the requested .txt extension."
                 + " A node index belongs only to the current observation. input_text replaces the editable node's text."
+                + " Recent action history includes target labels and screen titles from the past observation."
+                + " Use these semantic labels to remember progress; past indexes are obsolete."
                 + " scroll direction describes the content navigation direction. Save changes before reporting complete."
+                + " After the requested operation has succeeded, report complete; do not repeat it."
+                + " An independent file evaluator checks your completion against the requested goal."
                 + " If an unexpected permission dialog or unavailable control blocks progress, report infeasible."
                 + " Return one JSON action only. Allowed actions: click(index), long_press(index), input_text(index,text),"
                 + " scroll(direction:up/down/left/right), navigate_back, wait, status(goal_status:complete/infeasible)."
@@ -151,7 +173,7 @@ public final class GeminiClient {
                 + " Use action_type, not action. Index must be an integer. Return exactly one action, not a sequence.";
         JSONObject generation = new JSONObject().put("temperature", 0).put("maxOutputTokens", 8192)
                 .put("responseMimeType", "application/json");
-        if (configurableThinking(model)) generation.put("thinkingConfig", new JSONObject().put("thinkingLevel", "LOW"));
+        if (configurableThinking(model)) generation.put("thinkingConfig", new JSONObject().put("thinkingLevel", thinkingLevel(model)));
         JSONObject body = new JSONObject()
                 .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", instruction))))
                 .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", new JSONArray()

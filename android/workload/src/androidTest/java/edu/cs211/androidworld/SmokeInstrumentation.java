@@ -69,6 +69,14 @@ public final class SmokeInstrumentation extends Instrumentation {
             try { ActionPolicy.validate(new AgentAction("{\"action_type\":\"click\",\"index\":0}", 1), row, "aw_1234567890abcdef"); }
             catch (IllegalArgumentException expected) { blocked = true; }
             check(blocked, "Collapsed distractor row must be protected");
+            GeminiFailure daily = GeminiFailure.parse("{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\"}]}]}}");
+            check(daily.dailyQuota && daily.category().equals("daily_quota"), "Daily quota must fail without repeated requests");
+            GeminiFailure minute = GeminiFailure.parse("{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"quotaId\":\"GenerateRequestsPerMinutePerProjectPerModel-FreeTier\"}]},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"31.5s\"}]}}");
+            check(minute.minuteQuota && !minute.dailyQuota && minute.retryMillis == 31500, "Minute quota retry guidance must be honored");
+            check(GeminiFailure.parse("{\"error\":{\"message\":\"private-provider-text\"}}").category().equals("unspecified_quota"), "Raw provider text must not enter diagnostic output");
+            check(GeminiFailure.parse("{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"999999s\"}]}}").retryMillis == 60000, "Retry delay must be bounded");
+            check(GeminiClient.thinkingLevel("gemini-3.5-flash-lite").equals("MEDIUM"), "Multi-step Lite agent must enable reasoning");
+            check(!GeminiClient.configurableThinking("unknown-model"), "Unknown models must not receive unsupported thinking parameters");
             CredentialStore credentials = new CredentialStore(getTargetContext(), "instrumentation_credential");
             credentials.save("synthetic-test-credential");
             check(credentials.load().equals("synthetic-test-credential"), "Keystore round trip failed");

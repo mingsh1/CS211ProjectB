@@ -1,5 +1,7 @@
 # AndroidWorld Phone
 
+[中文手机使用步骤](ANDROIDWORLD_PHONE.zh-CN.md)
+
 An independent Android application (`edu.cs211.androidworld`) that runs task orchestration, accessibility observation/actions, fixture preparation, independent evaluation and result storage on the phone. Only model inference is remote: the phone calls Google's Gemini API over HTTPS. No ADB, desktop Python process or laptop server is used by a workload run.
 
 The existing Project B application and Binder analysis backend are unchanged. The workload is a separate Gradle module (`:workload`) and installs alongside Project B.
@@ -47,12 +49,12 @@ In AndroidWorld Phone:
 1. Choose a local internal-storage folder named `AndroidWorldPhone`, for example `Documents/AndroidWorldPhone`. The folder picker provides a persisted read/write grant. The runner creates a fresh `aw_<16 hex digits>` subdirectory; it never resets the selected root.
 2. Enable **AndroidWorld task control** in Accessibility settings and allow its status notification.
 3. Complete Markor setup; set its notebook root to the same test folder for convenient manual inspection. The workload also supplies its exact run directory when launching Markor.
-4. Create your own credential at [Google AI Studio](https://aistudio.google.com/apikey). Enter it on the phone, then tap **Save key and list available models**. Select a text-capable Gemini model available to your account. **Test model response** sends only a fixed `READY` prompt, without phone UI. Workload verification uses `gemini-3.6-flash`; `gemini-3.8-flash` remains selectable but returned timeouts and HTTP 503 during initial testing. The obsolete `gemini-3.5-flash` alias routes to 3.6 according to Google; use the explicit current ID.
+4. Create your own credential at [Google AI Studio](https://aistudio.google.com/apikey). Enter it on the phone, then tap **Save key and list available models**. Select a text-capable Gemini model available to your account. **Test model response** sends only a fixed `READY` prompt, without phone UI. Create/edit verification used `gemini-3.6-flash`; its daily model quota was subsequently exhausted, so further verification uses the separate stable `gemini-3.5-flash-lite` model with `MEDIUM` thinking. Requested/resolved model IDs are recorded per run; `gemini-3.8-flash` remains selectable but returned timeouts and HTTP 503 during initial testing. The obsolete `gemini-3.5-flash` alias routes to 3.6 according to Google; use the explicit current ID.
 5. Choose a task and seed, tap **Start workload**, and confirm the visible notice about sending test UI text to Google Gemini.
 6. Keep the phone unlocked with the screen on, and avoid operating it during the run. Stop from the persistent notification if necessary. A task has at most 40 decisions and a 12-minute deadline.
 7. Return to the runner to export JSON and optionally delete **only that run's owned test directory**. Results and event journals remain available after cleanup.
 
-Network access and API quota are required. Model discovery proves that the phone can authenticate and retrieve a model list; it does not by itself prove that a generation call has quota or that a task was completed. Decisions use Gemini's SSE streaming API, JSON mode and strict local action validation. 3.6/3.8 Flash use the supported `LOW` thinking setting. Connections have a 15-second connect timeout and a 120-second read timeout, with at most three attempts for timeouts/429/503. A separate task timer aborts pending requests at the overall deadline. Provider errors are saved as errors, not agent successes.
+Network access and API quota are required. Model discovery proves that the phone can authenticate and retrieve a model list; it does not by itself prove that a generation call has quota or that a task was completed. Decisions use Gemini's SSE streaming API, JSON mode and strict local action validation. 3.6/3.8 Flash use the supported `LOW` thinking setting. The 3.5 Flash-Lite adapter explicitly uses `MEDIUM` for multi-step planning, rather than its provider-default minimal effort. Up to 20 recent actions are retained with their original target labels and screen titles, so obsolete indexes do not erase the meaning of previous operations. Connections have a 15-second connect timeout and a 120-second read timeout, with at most three attempts for timeouts/429/503. Transient quota retries use bounded exponential backoff and honor a structured provider retry delay up to 60 seconds; structured daily quota exhaustion stops immediately. Only fixed quota categories and numeric retry delays are recorded, never raw provider error bodies. A separate task timer aborts pending requests at the overall deadline. Provider errors are saved as errors, not agent successes.
 
 ## Credentials and data flow
 
@@ -77,7 +79,21 @@ Host fixture/evaluator tests are in `tests/androidworld/WorkloadSpecTest.java`. 
 
 Instrumentation force-stops its target process. On OPPO this can leave the accessibility service marked crashed; toggle only **AndroidWorld task control** off/on afterwards. UIAutomator's default automation connection also temporarily suppresses other accessibility services. **Do not run UIAutomator while a workload is active**; inspect the application journal instead. Live cloud-agent validation is separate from instrumentation. Dismiss Markor's one-time onboarding, changelog and rating dialogs before starting a workload.
 
-See `artifacts/androidworld/validation/` for recorded validation receipts. Separate host/device tests, deterministic UI diagnostics, and live Gemini task results when interpreting evidence.
+See `artifacts/androidworld/validation/` for recorded validation receipts. Interpret host/device test receipts separately from live Gemini task results. Selected successful demonstrations do not represent the success rate over development attempts.
+
+## Recorded phone demonstrations (2026-12-07)
+
+Device: OPPO Find X7 / PHZ110, Android 16, no root; Markor 2.10.9; seed 30. The three selected demonstrations below used `gemini-3.5-flash-lite` with `MEDIUM` thinking. Both agent completion and independent file evaluation passed.
+
+| Task | Decisions | End-to-end seconds |
+| --- | ---: | ---: |
+| Create note | 9 | 40.084 |
+| Edit note | 4 | 19.210 |
+| Move note | 8 | 26.614 |
+
+The move run finished while ADB was disconnected; no desktop process supplied observations, actions, fixtures or evaluation. Its build preceded the final clarification of quoted create/edit goal text; exact known APK hashes are included in the receipt. These selected demonstrations are not a statistical success-rate claim. Earlier 3.6 results and selected failed development runs are recorded separately in [live-tasks.json](artifacts/androidworld/validation/live-tasks.json). Raw phone UI traces remain local.
+
+Final checks: 94 host assertions, 54 real-device assertions, the existing 37 Python tests and four frontend suites passed; both Android modules built; Lint reported 0 errors and 13 warnings.
 
 ## Recovery
 

@@ -9,12 +9,16 @@
   },
   "checks": {
     "fixture_evaluator_host_assertions": 94,
-    "android_instrumentation_assertions": 48,
+    "android_instrumentation_assertions": 54,
     "existing_python_tests": 37,
     "existing_frontend_suites": 4,
     "workload_debug_build": "pass",
     "existing_app_debug_build": "pass",
-    "android_lint": "pass"
+    "android_lint": {
+      "errors": 0,
+      "warnings": 13,
+      "result": "pass"
+    }
   },
   "limits": [
     "Three adapted Markor tasks, not all AndroidWorld tasks.",
