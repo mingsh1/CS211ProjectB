@@ -1,0 +1,83 @@
+{
+  "scope": "OPPO three-task rootless trace pilot; single seed and repetition; not formal W0/W1/W2",
+  "runs": [
+    {
+      "capture_id": "57e4cd0d768f4d7ab37073a64dc3b3ec",
+      "phone_run_id": "aw_986b6213f80145de",
+      "task": "MarkorCreateNote",
+      "model": "gemini-3.5-flash-lite",
+      "thinking_level": "MEDIUM",
+      "seed": 30,
+      "successful": true,
+      "duration_s": 21.066484617,
+      "model_api_wall_s": 9.624480923,
+      "runner_task_requests": 1390,
+      "markor_task_requests": 2502,
+      "clock_alignment": {
+        "source": "Android elapsedRealtimeNanos → Perfetto BOOTTIME clock snapshot",
+        "offset_ns": 0,
+        "offset_spread_ns": 0,
+        "task_fully_covered": true
+      },
+      "trace_warnings": [],
+      "trace_bytes": 6238965,
+      "trace_sha256": "7d54741808072c2adb1a37b7ac347bc0e00c0b4d542f7bdef1d8e4256607c989",
+      "phone_evidence_sha256": "397ebb5b02f9e75a71daba08738ba6ea0d9c38746931b7bf0fa8da3f280e97c1",
+      "summary_sha256": "ee90863fbd6360f001dcac25eefdf657c4c79422f8e2952faceed46b211b2eaf"
+    },
+    {
+      "capture_id": "12db0527fb45423ca279eec2c6d029c7",
+      "phone_run_id": "aw_8cb337283c5f4e6a",
+      "task": "MarkorEditNote",
+      "model": "gemini-3.5-flash-lite",
+      "thinking_level": "MEDIUM",
+      "seed": 30,
+      "successful": true,
+      "duration_s": 14.900121847,
+      "model_api_wall_s": 6.763100308,
+      "runner_task_requests": 951,
+      "markor_task_requests": 1332,
+      "clock_alignment": {
+        "source": "Android elapsedRealtimeNanos → Perfetto BOOTTIME clock snapshot",
+        "offset_ns": 0,
+        "offset_spread_ns": 0,
+        "task_fully_covered": true
+      },
+      "trace_warnings": [],
+      "trace_bytes": 3596615,
+      "trace_sha256": "acb17e2f0b4e75bf79d2754c72955a9213b032fc7f4d6a4b92a5c4f839cfb31c",
+      "phone_evidence_sha256": "530f6e6fec7a4adac0a8dcda05201b60a7cb7cd8f8e411abeb78f6e6a4ea2604",
+      "summary_sha256": "27a0cc1d6587753eaf43c986cd523029746007fd855b3b787d7b0c3afc00b043"
+    },
+    {
+      "capture_id": "f5a557757fcd42b3b82080f6812ddef8",
+      "phone_run_id": "aw_178fe5ea0936459a",
+      "task": "MarkorMoveNote",
+      "model": "gemini-3.5-flash-lite",
+      "thinking_level": "MEDIUM",
+      "seed": 30,
+      "successful": true,
+      "duration_s": 32.348814463,
+      "model_api_wall_s": 17.192258387,
+      "runner_task_requests": 1963,
+      "markor_task_requests": 2666,
+      "clock_alignment": {
+        "source": "Android elapsedRealtimeNanos → Perfetto BOOTTIME clock snapshot",
+        "offset_ns": 0,
+        "offset_spread_ns": 0,
+        "task_fully_covered": true
+      },
+      "trace_warnings": [],
+      "trace_bytes": 5365659,
+      "trace_sha256": "a5bf7c32dc049618caec236c6bd36bccda76f122b1189cf6e0096aaaf5dc1a00",
+      "phone_evidence_sha256": "62593c6fa45f88e7f46b0e480610280d7a1bb0ae11061fd168020de18033da51",
+      "summary_sha256": "d18e9ae9471614d203f6b86715b3142bf74483176e448c83d8e1d9f050cadd55"
+    }
+  ],
+  "analysis_sources": {
+    "backend/analyzer.py": "9e336c5c518e5790a8b504e1775138462c8c161ccfb1b6e525d3a75e22ff1185",
+    "backend/sequence.py": "db0abd89510bff5f6bef798e85f688d8388a59c7c098aa9b237694124f5cc1d8",
+    "backend/phone_trace.py": "32bbfd01a42ff2b78a4c741abeedb123348c13cbb0e85284ff2adc7139c329d4",
+    "backend/web/phone_timeline.js": "5ca106b91e2a187da604a26f5064238e85bc5565ad3781ab0fc98a18d32fd5f1"
+  }
+}

@@ -55,6 +55,7 @@ def report(root, agents=None, exclude_runs=None):
     agents = set(agents) if agents is not None else None
     exclude_runs = set(exclude_runs or ())
     diagnostics = []
+    phone_pilots = []
     groups = defaultdict(list)
     observed = defaultdict(list)
     for path in sorted(root.glob("*/metadata.json")):
@@ -67,6 +68,12 @@ def report(root, agents=None, exclude_runs=None):
         summary_path = path.with_name("summary.json")
         if "id" not in run or "workload" not in run:
             continue  # Offline trace analyses lack experiment ground truth.
+        if run.get("workload") == "ANDROIDWORLD":
+            phone_pilots.append({"id": run["id"], "agent": run["target_package"],
+                                "workload": run["workload"], "task": run.get("task_name"),
+                                "capture_status": run.get("status"), "outcome": run.get("outcome")})
+            exclusions.append({"id": run["id"], "reason": "AndroidWorld pilot; excluded from formal W0/W1/W2 trials and overhead"})
+            continue
         if run.get("simpleperf_requested"):
             diagnostics.append({"id": run["id"], "agent": run["target_package"],
                                 "workload": run["workload"], "capture_status": run.get("status"),
@@ -134,7 +141,7 @@ def report(root, agents=None, exclude_runs=None):
     return {
         "selected_agents": sorted(agents) if agents is not None else None,
         "selected_run_exclusions": sorted(exclude_runs),
-        "simpleperf_runs": diagnostics,
+        "simpleperf_runs": diagnostics, "androidworld_pilot_runs": phone_pilots,
         "feature_names": FEATURES,
         "method": "Leave one agent out, nearest workload centroid, standardized on training data",
         "abstention_margin": .20, "coverage": coverage,

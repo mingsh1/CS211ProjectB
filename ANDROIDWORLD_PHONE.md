@@ -100,3 +100,21 @@ Final checks: 94 host assertions, 54 real-device assertions, the existing 37 Pyt
 The pre-workload source checkpoint is commit `4b2326ec0bdb6d3c449e36be4ee4d083270f3b66`, pushed with tag `backup/pre-androidworld-20261207`.
 
 To inspect the old code without overwriting current work, create a separate checkout of that tag. This application has a different package name, so uninstalling `edu.cs211.androidworld` removes the runner without replacing Project B. User-created exported files are not removed by uninstalling. Markor permissions are managed independently in Android Settings.
+
+## Traced three-task pilot
+
+The phone-local runner is unchanged. Host-side tools can start one Perfetto session per task through an explicit readiness handshake, then pull only the task journal and results. The helper stops using UIAutomator before the task begins. Run while the phone is unlocked and connected to ADB:
+
+```powershell
+python tools/capture_phone_workloads.py --serial DEVICE_SERIAL --output runs/androidworld-pilot/runs
+python tools/report_phone_workloads.py runs/androidworld-pilot
+python -m backend.server --port 8766 --runs runs/androidworld-pilot/runs
+```
+
+Open `runs/androidworld-pilot/index.html` for a self-contained interactive report, or select **AndroidWorld Phone** in the analyzer and choose a task in Run history. The report includes a local ZIP with raw traces, task journals and per-target JSON/CSV. API credentials are never read by the host tools. Keep raw device traces and UI journals local; they are not part of the published code.
+
+The timeline aligns native `elapsedRealtimeNanos` timestamps through Perfetto BOOTTIME snapshots. It shows observation, model API round-trip and action intervals alongside runner/Markor Binder frequencies. Interval details include observed Binder slice IDs; chronological overlap does not prove causality. Core candidates now include observed accessibility control requests, while node queries remain context.
+
+Trace quality and task success are independent. The pilot is excluded from the formal W0/W1/W2 datasets and overhead comparison. The capture limit is 600 seconds; a task exceeding the trace window is not reported as fully covered. Each native task still has its own existing 12-minute deadline.
+
+The 2026-12-07 OPPO pilot passed all three task evaluators: create 21.066 s, edit 14.900 s, move 32.349 s. All three traces fully cover their task windows with no reported loss. Clock mappings had 0 ns offset and spread. Each task was run once with seed 30 and Gemini 3.5 Flash-Lite / MEDIUM; these are diagnostic examples, not a statistical benchmark score.

@@ -32,6 +32,7 @@ function createHarness({native, sourceTransform = source => source} = {}) {
     fetch: async (url, options) => {calls.push({url, options}); throw Error('Unexpected request: ' + url);}
   };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../backend/web/phone_timeline.js"), "utf8"), sandbox);
   vm.runInContext(sourceTransform(fs.readFileSync(path.join(__dirname, '../backend/web/app.js'), 'utf8')), sandbox);
   return {sandbox, element, calls, run: code => vm.runInContext(code, sandbox), html};
 }

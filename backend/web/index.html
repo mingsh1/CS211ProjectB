@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Project B · Binder Analyzer</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/phone_timeline.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body><main>
@@ -85,12 +86,13 @@
 <div class="visualization-header">
   <div><h2 id="visualization-title">Visualization</h2><p id="visualization-context">Core request timeline</p></div>
   <label class="visualization-picker" for="visualization-agent">Agent
-    <select id="visualization-agent" aria-controls="visualization-content"><option value="">None</option><option value="gpt">GPT</option><option value="gemini">Gemini</option></select>
+    <select id="visualization-agent" aria-controls="visualization-content"><option value="">None</option><option value="gpt">GPT</option><option value="gemini">Gemini</option><option value="androidworld">AndroidWorld Phone</option></select>
   </label>
 </div>
-<p id="visualization-empty" class="visualization-empty" role="status">Select GPT or Gemini to view the timeline</p>
+<p id="visualization-empty" class="visualization-empty" role="status">Select an agent to view the timeline</p>
 <button id="visualization-retry" type="button" hidden>Retry</button>
 <div id="visualization-content" hidden>
+  <div id="phone-workload-timeline" hidden></div>
   <div class="visualization-metrics">
     <div><p>Core requests</p><strong id="visualization-core">—</strong></div>
     <div><p>Run peers</p><strong id="visualization-peers">—</strong></div>

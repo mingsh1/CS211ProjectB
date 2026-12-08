@@ -4,7 +4,7 @@ from collections import Counter, defaultdict, deque
 import re
 
 SECOND = 10**9
-LABELS = {'W0': ('idle_start', 'idle_end'), 'W1': ('prompt_submitted', 'browser_launched'),
+LABELS = {'ANDROIDWORLD': ('task_start', 'task_end'), 'W0': ('idle_start', 'idle_end'), 'W1': ('prompt_submitted', 'browser_launched'),
           'W2': ('voice_start', 'response_complete')}
 
 
@@ -48,6 +48,9 @@ def build(requests, processes, target, run, trace_start, scope='full_trace', rev
         elif t['sender'].get('upid') in target:
             if inside and method in {'startActivity', 'startActivities'}:
                 core.add(t['id']); reasons[t['id']] = 'Agent activity-launch request; action candidate'
+            elif inside and t.get('interface') == 'IAccessibilityServiceConnection' and method in {
+                    'dispatchGesture', 'performAccessibilityAction', 'performGlobalAction'}:
+                core.add(t['id']); reasons[t['id']] = 'Agent accessibility action request; action candidate'
             elif run.get('workload') == 'W2' and (method == 'createRecord' or
                     (t.get('interface') == 'IAudioRecord' and method in {'start', 'stop'})):
                 core.add(t['id']); reasons[t['id']] = 'Agent audio lifecycle; action candidate (includes padding)'

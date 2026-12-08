@@ -278,7 +278,7 @@ async function refresh(force = false) {
     if (!active && busy) choose(busy.id);
     if (JSON.stringify(runs.map((r) => r.id)) !== JSON.stringify(availableRuns)) {
       availableRuns = runs.map((r) => r.id);
-      select("history", runs.map((r) => [r.id, (r.mode || "trace") + " · " + r.workload + " · " + r.target_package + " · " +
+      select("history", runs.map((r) => [r.id, (r.mode || "trace") + " · " + (r.task_name || r.workload) + " · " + r.target_package + " · " +
              new Date(r.created_at).toLocaleString()]), active, "Select a run");
     }
     $("history").value = active;
@@ -314,7 +314,9 @@ async function refresh(force = false) {
       if (active === run.id) {
         renderExports(names, run.id);
         $("quality").textContent = quality.valid ? "Ground truth and available trace checks passed." : quality.issues.join(" · ");
-        if (!TASK_MARKERS_ENABLED) {
+        if (run.workload === "ANDROIDWORLD") {
+          $("quality").textContent = "Native phone task timestamps aligned to Perfetto BOOTTIME. " + $("quality").textContent;
+        } else if (!TASK_MARKERS_ENABLED) {
           $("quality").textContent = "Manual task markers are disabled. Trace capture and analysis still run; task timing and marker-based validation may be unavailable. " + $("quality").textContent;
         }
         renderedRun = run.id;
@@ -341,14 +343,14 @@ let visualizationPending = null;
 let actionSequence = null;
 let sequencePage = 0;
 const sequencePageSize = 12;
-const agentLabels = {gpt: "GPT", gemini: "Gemini"};
+const agentLabels = {gpt: "GPT", gemini: "Gemini", androidworld: "AndroidWorld Phone"};
 const roleLabels = {core: "Core", related: "Related", context: "Background context", return: "Sync return"};
 const directionLabels = {outgoing: "Outgoing", incoming: "Incoming", internal: "Internal"};
 const markerLabels = {
   idle_start: "Idle start", idle_end: "Idle end", prompt_submitted: "Prompt submitted",
   confirmation: "Confirmation", browser_launched: "Browser launched", voice_start: "Voice start",
   voice_end: "Voice end", response_complete: "Response complete", unexpected_activity: "Unexpected activity",
-  trace_start: "Trace start"
+  task_start: "Task start", task_end: "Task end", trace_start: "Trace start"
 };
 const markerText = value => markerLabels[value] || "Custom task marker";
 const numberText = (value, digits = 2) => Number.isFinite(value) ? value.toLocaleString("en-US", {
@@ -360,6 +362,8 @@ const sequenceMethod = r => r.method || (r.code != null ? "code 0x" + Number(r.c
 function shortProcess(name) {
   if (!name) return "Unresolved process";
   if (name === "system_server") return "Android";
+  if (name === "edu.cs211.androidworld") return "Phone agent";
+  if (name === "net.gsantner.markor") return "Markor";
   if (name === "cmd" || name === "/system/bin/cmd") return "cmd";
   if (name === "com.openai.chatgpt") return "GPT";
   if (name.startsWith("com.openai.chatgpt:")) return "GPT subprocess";
@@ -373,6 +377,7 @@ function shortProcess(name) {
 }
 function agentForRun(run) {
   const name = run.target_package || "";
+  if (name === "edu.cs211.androidworld") return "androidworld";
   if (name === "com.openai.chatgpt") return "gpt";
   if (["com.google.android.googlequicksearchbox", "com.google.android.apps.bard"].includes(name)) return "gemini";
   return "";
@@ -387,6 +392,7 @@ function clearVisualization(message) {
   $("visualization-retry").hidden = true;
   $("visualization-context").textContent = "Core request timeline";
   $("sequence").replaceChildren();
+  window.PhoneTimeline?.render($("phone-workload-timeline"), null);
   $("sequence-detail").hidden = true;
   $("sequence-display").open = false;
   $("sequence-options").hidden = true;
@@ -412,7 +418,7 @@ async function refreshVisualization(force = false) {
   visualizationKey = key;
   const generation = ++visualizationGeneration;
   if (!agentLabels[agent]) {
-    clearVisualization("Select GPT or Gemini to view the timeline");
+    clearVisualization("Select an agent to view the timeline");
     visualizationPending = null;
     return;
   }
@@ -460,6 +466,7 @@ function selectionReasonText(value) {
     "reviewed structural context": "Reviewed structural context",
     "observed launch-command process; action candidate": "Observed launch-command process; action candidate",
     "Agent activity-launch request; action candidate": "Agent activity-launch request; action candidate",
+    "Agent accessibility action request; action candidate": "Observed Agent accessibility action request; action candidate",
     "Agent audio lifecycle; action candidate (includes padding)": "Agent audio lifecycle candidate, including task-window padding",
     "nearby lifecycle candidate; cross-thread causality unverified": "Nearby lifecycle candidate; cross-thread causality unverified",
     "Agent background context; not attributed to action": "Agent background context; not attributed to the action"
@@ -648,9 +655,10 @@ function graph(edges) {
 $("timeline-analysis").addEventListener("toggle", () => { if ($("timeline-analysis").open && visualizationSummary) timeline(visualizationSummary); });
 $("graph-analysis").addEventListener("toggle", () => { if ($("graph-analysis").open && visualizationSummary) graph(visualizationSummary.edges); });
 function render(summary, id) {
+  window.PhoneTimeline?.render($("phone-workload-timeline"), summary.phone_workload || null);
   $("visualization-peers").textContent = numberText(summary.peer_process_count, 0);
   $("visualization-latency").textContent = numberText(summary.sync_latency_ms?.p95);
-  $("visualization-context").textContent = agentLabels[$("visualization-agent").value] + " · " + (visualizationRun?.workload || "Run results");
+  $("visualization-context").textContent = agentLabels[$("visualization-agent").value] + " · " + (visualizationRun?.task_name || visualizationRun?.workload || "Run results");
   $("visualization-source").textContent = "Run " + id.slice(0, 8) + " · " +
     (visualizationRun?.id === active ? "Currently selected run" : "Latest completed run for this agent") +
     (visualizationRun?.created_at ? " · " + new Date(visualizationRun.created_at).toLocaleString("en-US") : "");

@@ -22,7 +22,7 @@ PACKAGE = re.compile(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 TERMINAL = {"complete", "failed"}
 EXPORTS = {"metadata.json", "metadata.csv", "summary.json", "summary.csv", "transactions.json",
-           "transactions.csv", "edges.csv", "timeline.csv", "path_evidence.json", "capture.pftrace"} | simpleperf.EXPORTS
+           "transactions.csv", "edges.csv", "timeline.csv", "path_evidence.json", "capture.pftrace", "phone_run.json", "phone_timeline.json"} | simpleperf.EXPORTS
 
 
 def now():
@@ -80,6 +80,18 @@ class Runs:
         run = self.get(run_id)
         path = self.folder(run_id) / "summary.json"
         summary = json.loads(path.read_bytes()) if path.is_file() else None
+        if run.get("workload") == "ANDROIDWORLD" and summary and summary.get("phone_workload"):
+            phone = summary["phone_workload"]
+            issues = list(phone.get("trace_warnings", []))
+            if not phone["alignment"]["task_fully_covered"]:
+                issues.append("Trace does not cover the complete phone task")
+            if run["status"] != "complete":
+                issues.append("Experiment has not completed")
+            if run.get("outcome") != ("success" if phone["successful"] else "failure"):
+                issues.append("Recorded outcome differs from the independent phone task result")
+            return {"valid": not issues, "issues": issues, "diagnostic": True,
+                    "task_successful": phone["successful"], "task_seconds": phone["duration_s"],
+                    "scope": "AndroidWorld rootless pilot; excluded from formal W0/W1/W2"}
         result = protocol.validate(run, summary)
         if run["status"] != "complete":
             result["issues"].append("Experiment has not completed")
@@ -282,7 +294,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         method = self.command
         static = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                  "/style.css": ("style.css", "text/css")}
+                  "/style.css": ("style.css", "text/css"),
+                  "/phone_timeline.js": ("phone_timeline.js", "text/javascript")}
         if method == "GET" and path in static:
             file, kind = static[path]
             return self.respond(200, (WEB / file).read_bytes(), kind + "; charset=utf-8")

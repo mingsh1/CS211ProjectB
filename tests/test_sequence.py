@@ -40,6 +40,14 @@ class SequenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(rows,[],{1},self.run,0,reviewed=dict(annotation,run_id='wrong'))
 
+    def test_accessibility_controls_are_candidates_but_queries_are_context(self):
+        rows=[tx(1,110,1,2,method='dispatchGesture'),tx(2,120,1,2,method='findAccessibilityNodeInfoByAccessibilityId'),
+              tx(3,1000,1,2,method='performAccessibilityAction')]
+        for row in rows: row['interface']='IAccessibilityServiceConnection'
+        result=build(rows,[],{1},self.run,0)
+        core=[row for row in result['requests'] if row['role']=='core']
+        self.assertEqual([row['id'] for row in core],['slice:1'])
+
     def test_missing_markers_keep_trace_origin_and_unknown_task_count(self):
         m=build([tx(1,110,1,2)],[],{1},dict(self.run,markers=[]),10)
         self.assertIsNone(m['counts']['task_requests'])

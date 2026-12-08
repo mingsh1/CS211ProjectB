@@ -136,7 +136,7 @@ def path_evidence(requests, candidates, markers, workload, trace_start):
     """Keep both observed requests for each structural path candidate."""
     by_id = {tx["id"]: tx for tx in requests}
     labels = {marker["label"]: marker["boottime_ns"] for marker in markers}
-    bounds = {"W0": ("idle_start", "idle_end"),
+    bounds = {"ANDROIDWORLD": ("task_start", "task_end"), "W0": ("idle_start", "idle_end"),
               "W1": ("prompt_submitted", "browser_launched"),
               "W2": ("voice_start", "response_complete")}.get(workload)
     start, end = (labels.get(bounds[0]), labels.get(bounds[1])) if bounds else (None, None)
