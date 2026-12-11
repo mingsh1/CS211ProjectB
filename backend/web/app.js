@@ -333,7 +333,7 @@ function svgNode(name, attrs, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
-// Visualization is independent of the run being recorded or edited above.
+// Follow completed traces independently of the history entry being edited above.
 let visualizationRuns = [];
 let visualizationKey = "";
 let visualizationGeneration = 0;
@@ -341,10 +341,12 @@ let visualizationRun = null;
 let visualizationSummary = null;
 let visualizationPending = null;
 let actionSequence = null;
+let peerTimeline = null;
 let sequencePage = 0;
 const sequencePageSize = 12;
 const agentLabels = {gpt: "GPT", gemini: "Gemini", androidworld: "AndroidWorld Phone"};
-const roleLabels = {core: "Core", related: "Related", context: "Background context", return: "Sync return"};
+const phoneTaskLabels = {MarkorCreateNote: "Create note", MarkorEditNote: "Edit note", MarkorMoveNote: "Move note"};
+const roleLabels = {core: "Core", related: "Related", context: "Background context", peer: "Peer request", return: "Sync return"};
 const directionLabels = {outgoing: "Outgoing", incoming: "Incoming", internal: "Internal"};
 const markerLabels = {
   idle_start: "Idle start", idle_end: "Idle end", prompt_submitted: "Prompt submitted",
@@ -386,6 +388,12 @@ function clearVisualization(message) {
   visualizationRun = null;
   visualizationSummary = null;
   actionSequence = null;
+  peerTimeline = null;
+  $("sequence-title").textContent = "Core timeline";
+  $("sequence-peer-control").hidden = true;
+  $("sequence-window-control").hidden = true;
+  $("sequence-peer-note").hidden = true;
+  $("sequence-peer-retry").hidden = true;
   $("visualization-content").hidden = true;
   $("visualization-empty").hidden = false;
   $("visualization-empty").textContent = message;
@@ -403,26 +411,30 @@ function clearVisualization(message) {
   for (const id of ["timeline", "graph", "peers", "interfaces", "paths", "warnings", "sequence-inventory"]) $(id).replaceChildren();
 }
 function visualizationCandidates(agent) {
+  const completedAt = run => Date.parse(run.finished_at) || Date.parse(run.created_at) || 0;
+  const task = agent === "androidworld" ? $("visualization-task").value : "";
   return visualizationRuns.filter(run => agentForRun(run) === agent && run.status === "complete" &&
-    (run.mode || "trace") === "trace").sort((a, b) => {
-      if (a.id === active) return -1;
-      if (b.id === active) return 1;
-      return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
+    (run.mode || "trace") === "trace" && (!task || run.task_name === task)).sort((a, b) => {
+      return completedAt(b) - completedAt(a) ||
+        (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
     });
 }
 async function refreshVisualization(force = false) {
   const agent = $("visualization-agent").value;
+  $("visualization-task-control").hidden = agent !== "androidworld";
+  const task = agent === "androidworld" ? $("visualization-task").value : "";
+  const label = agentLabels[agent] && agentLabels[agent] + (task ? " · " + phoneTaskLabels[task] : "");
   const candidates = visualizationCandidates(agent);
-  const key = JSON.stringify([agent, candidates.map(run => [run.id, run.finished_at, run.browser_package])]);
+  const key = JSON.stringify([agent, task, candidates.map(run => [run.id, run.finished_at, run.browser_package])]);
   if (!force && key === visualizationKey) return visualizationPending;
   visualizationKey = key;
   const generation = ++visualizationGeneration;
-  if (!agentLabels[agent]) {
-    clearVisualization("Select an agent to view the timeline");
+  if (!label) {
+    clearVisualization("Select an agent to view its latest completed experiment.");
     visualizationPending = null;
     return;
   }
-  clearVisualization("Loading the " + agentLabels[agent] + " timeline…");
+  clearVisualization("Loading the " + label + " timeline…");
   const current = () => generation === visualizationGeneration && $("visualization-agent").value === agent;
   visualizationPending = (async () => {
     try {
@@ -440,7 +452,7 @@ async function refreshVisualization(force = false) {
         $("visualization-content").hidden = false;
         return;
       }
-      if (current()) clearVisualization("No completed trace data for " + agentLabels[agent] + ". Complete an experiment first.");
+      if (current()) clearVisualization("No completed trace data for " + label + ". Complete an experiment first.");
     } catch (_) {
       if (current()) {
         clearVisualization("Unable to load the timeline. Check the connection and access token, then retry.");
@@ -452,8 +464,18 @@ async function refreshVisualization(force = false) {
   })();
   return visualizationPending;
 }
-$("visualization-agent").value = "";
-$("visualization-agent").onchange = () => refreshVisualization(true);
+const savedVisualizationAgent = state.get("visualization_agent");
+$("visualization-agent").value = agentLabels[savedVisualizationAgent] ? savedVisualizationAgent : "";
+const savedVisualizationTask = state.get("visualization_task");
+$("visualization-task").value = phoneTaskLabels[savedVisualizationTask] ? savedVisualizationTask : "";
+$("visualization-task").onchange = () => {
+  state.set("visualization_task", $("visualization-task").value);
+  return refreshVisualization(true);
+};
+$("visualization-agent").onchange = () => {
+  state.set("visualization_agent", $("visualization-agent").value);
+  return refreshVisualization(true);
+};
 $("visualization-reload").onclick = () => refreshVisualization(true);
 $("visualization-retry").onclick = () => refreshVisualization(true);
 $("sequence-display").addEventListener("toggle", () => {
@@ -469,7 +491,8 @@ function selectionReasonText(value) {
     "Agent accessibility action request; action candidate": "Observed Agent accessibility action request; action candidate",
     "Agent audio lifecycle; action candidate (includes padding)": "Agent audio lifecycle candidate, including task-window padding",
     "nearby lifecycle candidate; cross-thread causality unverified": "Nearby lifecycle candidate; cross-thread causality unverified",
-    "Agent background context; not attributed to action": "Agent background context; not attributed to the action"
+    "Agent background context; not attributed to action": "Agent background context; not attributed to the action",
+    "Direct Agent-peer request; task attribution unverified": "Direct Agent-peer request; task attribution unverified"
   };
   if (labels[value]) return labels[value];
   if (value?.startsWith("nested on serving thread of ")) return "Nested on the serving thread of " + value.slice(28);
@@ -492,7 +515,17 @@ function warningText(value) {
 }
 function renderActionSequence(model) {
   actionSequence = model;
+  peerTimeline = null;
   sequencePage = 0;
+  $("sequence-title").textContent = "Core timeline";
+  $("sequence-peer-control").hidden = true;
+  $("sequence-window-control").hidden = true;
+  $("sequence-peer-note").hidden = true;
+  $("sequence-peer-retry").hidden = true;
+  $("sequence-peer").replaceChildren(new Option("All peers", ""));
+  $("sequence-peer").value = "";
+  $("sequence-window").value = "full";
+  $("sequence-task-window").disabled = !model?.task_window_valid;
   $("sequence-role").value = "core";
   $("sequence-search").value = "";
   $("sequence-replies").checked = false;
@@ -525,18 +558,99 @@ function sequenceDetail(r) {
     `Interface: ${r.interface || "Unresolved interface"} · ${sequenceMethod(r)}\nSent: ${offset(r.ts_ns)}\nReceived: ${offset(r.server_ts_ns)}\n` +
     `Client sync wall time: ${latency}\nSelection basis: ${selectionReasonText(r.selection_reason)}\nEvidence: ${evidenceText(r.evidence)}; Reply observed: ${r.reply_observed ? "yes" : "no"}`;
 }
+async function loadPeerTimeline(force = false) {
+  if (!actionSequence || !visualizationRun) return;
+  if (!force && peerTimeline?.status === "ready") return;
+  if (!force && peerTimeline?.status === "loading") return peerTimeline.pending;
+  const runId = visualizationRun.id;
+  const model = actionSequence;
+  const current = {runId, status: "loading", rows: [], peers: [], pending: null};
+  peerTimeline = current;
+  drawSequence();
+  current.pending = (async () => {
+    try {
+      const transactions = await api("runs/" + runId + "/transactions.json");
+      if (peerTimeline !== current || actionSequence !== model || visualizationRun?.id !== runId) return;
+      if (!Array.isArray(transactions)) throw Error("Invalid transaction export");
+      const retained = new Map(model.requests.map(r => [r.id, r]));
+      const peers = new Map();
+      const seen = new Set();
+      for (const t of transactions) {
+        // Match Run peers: direct incoming/outgoing requests with a resolved external endpoint.
+        // Internal Agent traffic and requests with unresolved peers stay outside this view.
+        if (t.direction !== "incoming" && t.direction !== "outgoing") continue;
+        if (!t.sender || !t.receiver || !Number.isFinite(t.ts_ns) || !t.id) throw Error("Invalid transaction record");
+        const endpoint = t.direction === "outgoing" ? t.receiver : t.sender;
+        if (endpoint.upid == null || seen.has(t.id)) continue;
+        seen.add(t.id);
+        const key = endpointKey(endpoint);
+        if (!peers.has(key)) peers.set(key, {key, endpoint, count: 0});
+        peers.get(key).count++;
+        const existing = retained.get(t.id);
+        current.rows.push({...t, peer_key: key,
+          role: existing?.role || "peer",
+          selection_reason: existing?.selection_reason || "Direct Agent-peer request; task attribution unverified",
+          offset_s: (t.ts_ns - model.time_origin_ns) / 1e9});
+      }
+      current.peers = [...peers.values()].sort((a, b) =>
+        (a.endpoint.process || "").localeCompare(b.endpoint.process || "") || a.endpoint.upid - b.endpoint.upid);
+      $("sequence-peer").replaceChildren(new Option("All peers (" + current.peers.length + ")", ""),
+        ...current.peers.map(p => new Option(`${shortProcess(p.endpoint.process)} · PID ${p.endpoint.pid ?? "unknown"} / UPID ${p.endpoint.upid} · ${p.count} requests`, p.key)));
+      $("sequence-peer").value = "";
+      current.status = "ready";
+    } catch (_) {
+      if (peerTimeline !== current) return;
+      current.status = "error";
+    }
+  })();
+  await current.pending;
+}
 function sequenceRows() {
   if (!actionSequence) return [];
   const role = $("sequence-role").value;
   const query = $("sequence-search").value.trim().toLowerCase();
-  return actionSequence.requests.filter(r => (role === "all" || (role === "action" ? r.role !== "context" : r.role === role)) &&
+  const rows = role === "peers" ? peerTimeline?.rows || [] : actionSequence.requests;
+  return rows.filter(r => (role === "peers" || role === "all" || (role === "action" ? r.role !== "context" : r.role === role)) &&
+    (role !== "peers" || ((!$("sequence-peer").value || r.peer_key === $("sequence-peer").value) &&
+      ($("sequence-window").value !== "task" || !actionSequence.task_window_valid ||
+        (r.ts_ns >= actionSequence.task_start_ns && r.ts_ns < actionSequence.task_end_ns)))) &&
     [r.id, r.interface, sequenceMethod(r), endpointText(r.sender), endpointText(r.receiver), shortProcess(r.sender.process), shortProcess(r.receiver.process)]
       .join(" ").toLowerCase().includes(query)).sort((a, b) => a.ts_ns - b.ts_ns);
 }
 function drawSequence() {
   if (!actionSequence) return;
+  const peerView = $("sequence-role").value === "peers";
+  $("sequence-title").textContent = peerView ? "Peer request timeline" : "Core timeline";
+  $("sequence").setAttribute("aria-label", peerView ? "Direct Agent-peer request timeline" : "Core interprocess request timeline");
+  $("sequence-peer-control").hidden = !peerView;
+  $("sequence-window-control").hidden = !peerView;
+  $("sequence-peer-note").hidden = !peerView;
+  $("sequence-peer-retry").hidden = !peerView || peerTimeline?.status !== "error";
   $("sequence-detail").hidden = true;
+  if (peerView && peerTimeline?.status !== "ready") {
+    const failed = peerTimeline?.status === "error";
+    $("sequence-status").textContent = failed ? "Peer requests unavailable" : "Loading peer requests…";
+    $("sequence").replaceChildren(failed
+      ? "Unable to load the full transaction export. Retry peer requests or return to Core requests."
+      : "Loading all direct Agent-peer requests from the saved recording…");
+    $("sequence-pages").hidden = true;
+    $("sequence-peer-note").textContent = "This view requires transactions.json. Retained samples are not a substitute for the full export.";
+    $("sequence-inventory").replaceChildren();
+    return;
+  }
   const rows = sequenceRows();
+  if (peerView) {
+    const expected = visualizationSummary?.peer_process_count;
+    const available = peerTimeline.peers.length;
+    const mismatch = Number.isFinite(expected) && expected !== available
+      ? ` Recorded Run peers: ${expected}; available export peers: ${available}.` : "";
+    $("sequence-status").textContent = `${rows.length} filtered requests · ${available} peers in the full export`;
+    $("sequence-peer-note").textContent = ($("sequence-window").value === "task" ? "Marked task window. " : "Full recording. ") +
+      "Direct requests with resolved peers only. Background traffic is not proof of task activity." + mismatch;
+  } else {
+    const c = actionSequence.counts;
+    $("sequence-status").textContent = `${c.core} ${actionSequence.core_status === "reviewed" ? "reviewed core request" : "core candidate"}${c.core === 1 ? "" : "s"}${actionSequence.core_status === "reviewed" ? "" : " · not reviewed"}`;
+  }
   const pages = Math.max(1, Math.ceil(rows.length / sequencePageSize));
   sequencePage = Math.max(0, Math.min(sequencePage, pages - 1));
   const shown = rows.slice(sequencePage * sequencePageSize, (sequencePage + 1) * sequencePageSize);
@@ -608,7 +722,17 @@ function renderSequenceInventory(rows) {
   }
   $("sequence-inventory").replaceChildren(table);
 }
-for (const id of ["sequence-role", "sequence-search", "sequence-replies", "sequence-names"]) {
+$("sequence-role").addEventListener("change", async () => {
+  sequencePage = 0;
+  if ($("sequence-role").value === "peers") await loadPeerTimeline();
+  drawSequence();
+});
+$("sequence-peer-retry").onclick = async () => {
+  sequencePage = 0;
+  await loadPeerTimeline(true);
+  drawSequence();
+};
+for (const id of ["sequence-search", "sequence-replies", "sequence-names", "sequence-peer", "sequence-window"]) {
   $(id).addEventListener(id === "sequence-search" ? "input" : "change", () => { sequencePage = 0; drawSequence(); });
 }
 $("sequence-prev").onclick = () => { sequencePage--; drawSequence(); };
@@ -658,10 +782,14 @@ function render(summary, id) {
   window.PhoneTimeline?.render($("phone-workload-timeline"), summary.phone_workload || null);
   $("visualization-peers").textContent = numberText(summary.peer_process_count, 0);
   $("visualization-latency").textContent = numberText(summary.sync_latency_ms?.p95);
-  $("visualization-context").textContent = agentLabels[$("visualization-agent").value] + " · " + (visualizationRun?.task_name || visualizationRun?.workload || "Run results");
+  $("visualization-context").textContent = (agentLabels[agentForRun(visualizationRun || {})] ||
+    visualizationRun?.target_package || "Agent") + " · " + (visualizationRun?.task_name || visualizationRun?.workload || "Run results");
   $("visualization-source").textContent = "Run " + id.slice(0, 8) + " · " +
-    (visualizationRun?.id === active ? "Currently selected run" : "Latest completed run for this agent") +
-    (visualizationRun?.created_at ? " · " + new Date(visualizationRun.created_at).toLocaleString("en-US") : "");
+    ($("visualization-agent").value === "androidworld" && $("visualization-task").value
+      ? "Latest completed run for this task" : "Latest completed run for this agent") +
+    (visualizationRun?.finished_at || visualizationRun?.created_at ? " · " +
+      (visualizationRun.finished_at ? "Completed " : "Started ") +
+      new Date(visualizationRun.finished_at || visualizationRun.created_at).toLocaleString("en-US") : "");
   $("metrics").textContent = `${numberText(summary.transaction_count, 0)} requests · ${numberText(summary.peer_process_count, 0)} resolved peers · ` +
     `Outgoing ${numberText(summary.direction_counts?.outgoing || 0, 0)} · incoming ${numberText(summary.direction_counts?.incoming || 0, 0)} · ` +
     `Median sync latency ${numberText(summary.sync_latency_ms?.median)} ms · ${numberText(summary.matched_sync_calls, 0)} matched synchronous calls`;

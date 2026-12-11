@@ -20,19 +20,20 @@ const requests=[];
 sandbox.fetch = async url => {
   requests.push(url); if(fail) throw Error('offline');
   const [, , , id, name] = url.split('/');
-  if(delay && id === 'gpt-old' && name === 'summary.json') return new Promise(resolve => {pendingResolve = () => resolve({ok:true,json:async()=>summaries[id]});});
+  if(delay && id === 'gpt-new' && name === 'summary.json') return new Promise(resolve => {pendingResolve = () => resolve({ok:true,json:async()=>summaries[id]});});
   return {ok:true,json:async()=>name === 'artifacts' ? (noSummary.has(id) ? [] : ['summary.json']) : summaries[id]};
 };
 async function choose(agent) {element('visualization-agent').value=agent;await element('visualization-agent').onchange();}
 async function main() {
   assert.equal(element('visualization-agent').value,'');
   assert.equal(element('visualization-content').hidden,true);
+  await choose('');
   await run('refreshVisualization()'); assert.equal(requests.length,0);
   sandbox.runs=[gpt,gemini,newest,{...gpt,id:'baseline',mode:'baseline'},{...gpt,id:'recording',status:'recording'}];
   run('visualizationRuns=runs; active="gpt-old"');
   await choose('gpt');
   assert.equal(element('visualization-content').hidden,false);
-  assert.match(element('visualization-source').textContent,/gpt-old.*Currently selected run/);
+  assert.match(element('visualization-source').textContent,/gpt-new.*Latest completed run for this agent/);
   assert.equal(element('visualization-core').textContent,'6');
   assert.equal(element('sequence-options').hidden,true);
   assert.equal(element('visualization-analysis').open,false);
@@ -63,6 +64,7 @@ async function main() {
   assert.match(section, /lang="en"/);
   assert.match(run('warningText("Task marker outside trace: browser_launched")'),/Browser launched/);
   assert.match(run('warningText("The trace contains no recognizable Binder events.")'),/no recognizable/);
-  console.log('PASS: None default, GPT/Gemini isolation, active-run priority, newest fallback, loading races, None cancellation, empty data, retry and English UI.');
+  assert.doesNotMatch(section, /value="latest"/);
+  console.log('PASS: Per-agent latest results, GPT/Gemini isolation, independent history, newest fallback, loading races, None cancellation, empty data, retry and English UI.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

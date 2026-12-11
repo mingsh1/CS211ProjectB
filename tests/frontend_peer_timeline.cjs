@@ -1,0 +1,97 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {createHarness, walk} = require('./frontend_harness.cjs');
+const {sandbox, element, run} = createHarness();
+const runId = 'abe5605122264936ae344845f0e171a5';
+const folder = path.join(process.env.PROJECT_B_RUNS || path.join(__dirname, '..', 'runs'), runId);
+const summary = JSON.parse(fs.readFileSync(path.join(folder, 'summary.json'), 'utf8'));
+const transactions = JSON.parse(fs.readFileSync(path.join(folder, 'transactions.json'), 'utf8'));
+sandbox.summary = summary;
+sandbox.metadata = JSON.parse(fs.readFileSync(path.join(folder, 'metadata.json'), 'utf8'));
+sandbox.metadata.id = runId;
+const expected = transactions.filter(t => ['incoming', 'outgoing'].includes(t.direction) &&
+  (t.direction === 'outgoing' ? t.receiver : t.sender).upid != null);
+let fetchCount = 0;
+let failure = false;
+let deferred = null;
+let delayed = false;
+sandbox.fetch = async url => {
+  fetchCount++;
+  assert.equal(url, '/api/runs/' + runId + '/transactions.json');
+  if (failure) throw Error('offline');
+  if (delayed) return new Promise(resolve => {deferred = () => resolve({ok:true,json:async()=>transactions});});
+  return {ok:true,json:async()=>transactions};
+};
+const chooseScope = async value => {element('sequence-role').value = value; await element('sequence-role').handlers.change();};
+const initialize = () => run('visualizationRun=metadata; visualizationSummary=summary; renderActionSequence(summary.action_sequence)');
+async function main() {
+  initialize();
+  assert.equal(element('sequence-role').value, 'core');
+  assert.equal(element('visualization-core').textContent, '4');
+  assert.equal(fetchCount, 0, 'Core view must not load the full export');
+  await chooseScope('peers');
+  assert.equal(fetchCount, 1);
+  assert.equal(run('peerTimeline.peers.length'), 17);
+  assert.equal(run('sequenceRows().length'), expected.length);
+  assert.ok(expected.length > 200, 'Peer view must exceed the retained background sample');
+  assert.equal(element('sequence-peer').children.length, 18);
+  assert.match(element('sequence-status').textContent, /17 peers/);
+  assert.match(element('sequence-title').textContent, /Peer request timeline/);
+  assert.equal(walk(element('sequence')).filter(e => e.tagName === 'BUTTON').length, 12);
+  assert.equal(element('sequence-pages').hidden, false);
+  element('sequence-next').onclick();
+  assert.match(element('sequence-page').textContent, /Page 2\//);
+  assert.ok(run('sequenceRows().some(r => r.role === "peer")'));
+  assert.ok(run('sequenceRows().every(r => r.direction !== "internal")'));
+  assert.ok(run('sequenceRows().every((r,i,rows) => !i || rows[i-1].ts_ns <= r.ts_ns)'));
+
+  const option = element('sequence-peer').children[1];
+  element('sequence-peer').value = option.value;
+  element('sequence-peer').handlers.change();
+  assert.ok(run('sequenceRows().length') > 0);
+  assert.equal(run('new Set(sequenceRows().map(r => r.peer_key)).size'), 1);
+  assert.match(element('sequence-page').textContent, /Page 1\//);
+  walk(element('sequence')).find(e => e.tagName === 'BUTTON').onclick();
+  assert.match(element('sequence-detail-technical').textContent, /PID.*TID.*UPID/s);
+
+  element('sequence-peer').value = '';
+  element('sequence-window').value = 'task';
+  element('sequence-window').handlers.change();
+  assert.ok(run('sequenceRows().length') < expected.length);
+  assert.ok(run('sequenceRows().every(r => r.ts_ns >= actionSequence.task_start_ns && r.ts_ns < actionSequence.task_end_ns)'));
+  element('sequence-window').value = 'full';
+  element('sequence-window').handlers.change();
+  assert.equal(run('sequenceRows().length'), expected.length);
+  element('sequence-search').value = 'no-such-peer-or-method';
+  element('sequence-search').handlers.input();
+  assert.match(element('sequence').textContent, /No matching requests/);
+  element('sequence-search').value = '';
+  await chooseScope('core');
+  assert.match(element('sequence-status').textContent, /4 core candidates.*not reviewed/);
+  assert.equal(element('sequence-peer-control').hidden, true);
+  await chooseScope('peers');
+  assert.equal(fetchCount, 1, 'Switching scopes should reuse this run’s full export');
+
+  initialize(); failure = true;
+  await chooseScope('peers');
+  assert.match(element('sequence').textContent, /Unable to load the full transaction export/);
+  assert.equal(element('sequence-peer-retry').hidden, false);
+  assert.equal(run('sequenceRows().length'), 0, 'A failure must not masquerade as complete sampled data');
+  failure = false;
+  await element('sequence-peer-retry').onclick();
+  assert.equal(run('sequenceRows().length'), expected.length);
+  assert.equal(element('sequence-peer-retry').hidden, true);
+
+  initialize(); delayed = true;
+  const loading = chooseScope('peers');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(deferred);
+  run('clearVisualization("Switching agent"); visualizationRun={id:"another-run"}; renderActionSequence(summary.action_sequence)');
+  deferred(); await loading;
+  assert.equal(run('peerTimeline'), null, 'A late response from the prior run must not leak into a new run');
+  assert.equal(element('sequence-peer-control').hidden, true);
+  assert.match(element('sequence-title').textContent, /Core timeline/);
+  console.log(`PASS: Full-run peer view exposes ${expected.length} direct requests across all 17 peers, plus filtering, pagination, request details, task timing, cached scopes, retry and stale-load isolation.`);
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

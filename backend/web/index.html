@@ -88,8 +88,11 @@
   <label class="visualization-picker" for="visualization-agent">Agent
     <select id="visualization-agent" aria-controls="visualization-content"><option value="">None</option><option value="gpt">GPT</option><option value="gemini">Gemini</option><option value="androidworld">AndroidWorld Phone</option></select>
   </label>
+  <label class="visualization-picker" id="visualization-task-control" for="visualization-task" hidden>Task
+    <select id="visualization-task" aria-controls="visualization-content"><option value="">Latest task</option><option value="MarkorCreateNote">Create note</option><option value="MarkorEditNote">Edit note</option><option value="MarkorMoveNote">Move note</option></select>
+  </label>
 </div>
-<p id="visualization-empty" class="visualization-empty" role="status">Select an agent to view the timeline</p>
+<p id="visualization-empty" class="visualization-empty" role="status">Select an agent to view its latest completed experiment.</p>
 <button id="visualization-retry" type="button" hidden>Retry</button>
 <div id="visualization-content" hidden>
   <div id="phone-workload-timeline" hidden></div>
@@ -99,16 +102,20 @@
     <div><p>Run p95 latency</p><strong id="visualization-latency">—</strong><span class="visualization-unit"> ms</span></div>
   </div>
   <div class="sequence-heading">
-    <div><h3>Core timeline</h3><p id="sequence-status" role="status"></p></div>
+    <div><h3 id="sequence-title">Core timeline</h3><p id="sequence-status" role="status"></p></div>
     <details id="sequence-display"><summary>Display options</summary></details>
   </div>
   <div id="sequence-options" class="sequence-controls" hidden>
-    <label>Request scope<select id="sequence-role"><option value="core">Core requests</option><option value="action">Core and related requests</option><option value="related">Related requests</option><option value="context">Background context sample</option><option value="all">All retained requests</option></select></label>
+    <label>Request scope<select id="sequence-role"><option value="core">Core requests</option><option value="peers">All Agent-peer requests</option><option value="action">Core and related requests</option><option value="related">Related requests</option><option value="context">Background context sample</option><option value="all">All retained requests</option></select></label>
+    <label id="sequence-peer-control" hidden>Peer process<select id="sequence-peer"><option value="">All peers</option></select></label>
+    <label id="sequence-window-control" hidden>Time range<select id="sequence-window"><option value="full">Full recording</option><option id="sequence-task-window" value="task">Marked task window</option></select></label>
     <label>Search process, method or request ID<input id="sequence-search" type="search" placeholder="Process name, method or request ID"></label>
     <label>Process names<select id="sequence-names"><option value="short">Short names</option><option value="full">Full process names</option></select></label>
     <label class="inline-check"><input id="sequence-replies" type="checkbox">Show synchronous returns</label>
     <button id="visualization-reload" type="button">Refresh results</button>
+    <button id="sequence-peer-retry" type="button" hidden>Retry peer requests</button>
   </div>
+  <p id="sequence-peer-note" class="sequence-caption" role="status" hidden></p>
   <div id="sequence" class="sequence-graphic" role="group" aria-label="Core interprocess request timeline"></div>
   <div id="sequence-pages" class="sequence-pages" hidden><button id="sequence-prev" type="button">Previous</button><span id="sequence-page"></span><button id="sequence-next" type="button">Next</button></div>
   <p class="sequence-caption">Time-ordered; spacing does not represent duration. Click a request for details.</p>
